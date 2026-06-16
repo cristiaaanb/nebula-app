@@ -1,0 +1,366 @@
+"use server";
+
+import { createServerClient } from "@supabase/ssr";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { createClient } from "@/app/login/actions"; // Usa la funzione di auth che abbiamo creato
+
+
+// Funzione helper per aprire il database
+async function getSupabase() {
+  const cookieStore = await cookies();
+  return createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { cookies: { getAll() { return cookieStore.getAll(); } } }
+  );
+}
+
+// 1. AZIONE: CREA UN NUOVO UNIVERSO (Materia)
+export async function creaUniversoAction(formData: FormData) {
+  const supabase = await getSupabase();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return;
+
+  const nome = formData.get("nome") as string;
+  const descrizione = formData.get("descrizione") as string;
+
+  // Inserisci nel cassetto degli universi
+  const { data, error } = await supabase
+    .from("universi")
+    .insert([{ nome, descrizione, user_id: user.id }])
+    .select()
+    .single();
+
+  if (data) {
+    // Ci teletrasportiamo direttamente nel nuovo universo creato!
+    redirect(`/universo/${data.id}`);
+  }
+}
+
+// 2. AZIONE: CARICA UN FILE (PDF, Audio, Immagini...)
+// 2. AZIONE: CARICA UN FILE (Blindata con percorso_file)
+export async function caricaMaterialeAction(formData: FormData) {
+  const supabase = await getSupabase();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Non autorizzato" };
+
+  const file = formData.get("file") as File;
+  const universo_id = formData.get("universo_id") as string;
+
+  if (!file || file.size === 0) return { error: "Nessun file selezionato" };
+
+  // 🚀 Questo è il percorso esatto che ci serve salvare!
+  const filePath = `${user.id}/${universo_id}/${Math.random()}-${file.name}`;
+
+  // Spara il file nel magazzino "materiali"
+  const { error: uploadError } = await supabase.storage
+    .from("materiali")
+    .upload(filePath, file);
+
+  if (uploadError) throw new Error("Errore durante il caricamento spaziale");
+
+  // Prendi il link pubblico del file
+  const { data: { publicUrl } } = supabase.storage
+    .from("materiali")
+    .getPublicUrl(filePath);
+
+  // Registra la ricevuta nel database (ORA SALVIAMO ANCHE IL PERCORSO!)
+  const { error: dbError } = await supabase.from("materiali").insert([{
+    universo_id,
+    user_id: user.id,
+    nome_file: file.name,
+    tipo: file.type || 'Sconosciuto',
+    url: publicUrl,
+    percorso_file: filePath // <--- IL FIX È QUI
+  }]);
+
+  if (dbError) throw new Error("Errore durante il salvataggio nel database");
+
+  revalidatePath(`/universo/${universo_id}`);
+  return { success: true };
+}
+
+
+// 5. AZIONE: DISTRUGGI UNIVERSO (Pulizia perfetta)
+export async function deleteUniverseAction(universeId: string) {
+  const supabase = await getSupabase();
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return { error: "Non autorizzato. Sessione scaduta." };
+
+  const { data: checkUni, error: checkError } = await supabase
+    .from('universi')
+    .select('user_id') 
+    .eq('id', universeId)
+    .single();
+
+  if (checkError || !checkUni) return { error: "Universo non trovato." };
+  if (checkUni.user_id !== user.id) return { error: "Azione non permessa." };
+
+  // 1. Eliminiamo i file fisici dallo Storage
+  // 🚀 ORA PESCHIAMO IL PERCORSO ESATTO
+  const { data: materiali, error: matError } = await supabase
+    .from('materiali')
+    .select('percorso_file')
+    .eq('universo_id', universeId)
+    .not('percorso_file', 'is', null); // Solo quelli che hanno un file fisico
+
+  if (!matError && materiali && materiali.length > 0) {
+    const filePathsToDelete = materiali.map(m => m.percorso_file);
+
+    if (filePathsToDelete.length > 0) {
+      // Usiamo il percorso esatto per distruggere i file! Colpo da cecchino.
+      const { error: storageError } = await supabase.storage
+        .from('materiali') 
+        .remove(filePathsToDelete);
+        
+      if (storageError) console.error("Errore storage:", storageError);
+    }
+  }
+
+  // 2. Eliminiamo l'universo dal Database
+  const { error: deleteError } = await supabase
+    .from('universi')
+    .delete()
+    .eq('id', universeId);
+
+  if (deleteError) return { error: "Errore durante la distruzione DB." };
+
+  revalidatePath('/');
+  return { success: true };
+}
+
+// 3. AZIONE: SALVA UN LINK ESTERNO
+export async function salvaLinkAction(formData: FormData) {
+  const supabase = await getSupabase();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return;
+
+  const url = formData.get("url") as string;
+  const nome_file = formData.get("nome_file") as string;
+  const universo_id = formData.get("universo_id") as string;
+
+  await supabase.from("materiali").insert([{
+    universo_id,
+    user_id: user.id,
+    nome_file,
+    tipo: 'link',
+    url
+  }]);
+
+  revalidatePath(`/universo/${universo_id}`);
+}
+
+// 5. AZIONE: ELIMINA MATERIALE
+export async function eliminaMaterialeAction(materialeId: string, universoId: string, formData?: FormData) {
+  try {
+    const supabase = await getSupabase();
+    
+    // Eliminiamo il record dal database
+    const { error } = await supabase
+      .from("materiali")
+      .delete()
+      .eq("id", materialeId);
+
+    if (error) throw error;
+
+    // Ricarichiamo la pagina per far sparire la card all'istante
+    // (Non serve ritornare nulla, il revalidatePath aggiorna la UI da solo)
+    revalidatePath(`/universo/${universoId}`);
+  } catch (error) {
+    console.error("Errore durante l'eliminazione:", error);
+  }
+}
+
+
+// 4. AZIONE: GENERA CONTENUTI IA (RAG) TRAMITE PYTHON
+// 7. AZIONE: GENERAZIONE CONTENUTI RAG + SALVATAGGIO AUTOMATICO AUTOMATICO
+export async function generateContentAction(
+  universoId: string,
+  nodeId: string,
+  topicName: string,
+  systemName: string, // <-- 1
+  contentType: "summary" | "quiz" | "flashcards", // <-- 2
+  difficulty: string, // <-- 3
+  length: number, // <-- 4
+  focusOnError: boolean, // <-- 5
+  mistakes: string[] // <-- 6 (Mancava questo nell'ordine della chiamata)
+){
+  try {
+    const supabase = await getSupabase(); // Recupera il tuo client Supabase
+    const pythonApiUrl = process.env.PYTHON_BACKEND_URL || "http://127.0.0.1:8000";
+
+    const payload = {
+      universo_id: universoId,
+      system_name: topicName,
+      content_type: contentType,
+      difficulty: difficulty,
+      length: length,
+      focus_on_error: focusOnError,
+      mistakes: mistakes
+    };
+
+    console.log(`📡 Spedisco richiesta a Python per il pianeta: ${topicName}`);
+
+    // 1. Chiamata al backend Python (Cache + Gemini)
+    const response = await fetch(`${pythonApiUrl}/generate-node`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Errore motore IA: ${errorText}`);
+    }
+
+    const data = await response.json();
+    const generatedContent = data.generated_content;
+
+    // ============================================================================
+    // 🚀 LA MAGIA: SALVATAGGIO AUTOMATICO PERMANENTE SU SUPABASE
+    // ============================================================================
+    // 2. Prendiamo la mappa stellare attuale dell'universo
+    const { data: uniData } = await supabase
+      .from('universi')
+      .select('mappa_json')
+      .eq('id', universoId)
+      .single();
+
+    if (uniData && uniData.mappa_json) {
+      let mappa = uniData.mappa_json as any[];
+      let trovato = false;
+
+      // Navighiamo la struttura: Costellazioni -> Sistemi -> Nodi
+      for (let constel of mappa) {
+        for (let sys of constel.systems || []) {
+          for (let node of sys.graph?.nodes || []) {
+            
+            // Se l'id corrisponde (o il nome del capitolo corrisponde)
+            if (node.id === nodeId || node.label === topicName) {
+              node.isGenerated = true; // Il pianeta ora è ufficialmente esplorato!
+              
+              if (!node.content) {
+                node.content = { summary: [], quiz: [], flashcards: [] };
+              }
+
+              // Iniettiamo chirurgicamente solo la parte che abbiamo generato
+              if (contentType === "summary") node.content.summary = generatedContent.summary || [];
+              else if (contentType === "quiz") node.content.quiz = generatedContent.quiz || [];
+              else if (contentType === "flashcards") node.content.flashcards = generatedContent.flashcards || [];
+
+              trovato = true;
+              break;
+            }
+          }
+          if (trovato) break;
+        }
+        if (trovato) break;
+      }
+
+      // 3. Se abbiamo aggiornato il pianeta, salviamo l'intera mappa sovrascrivendola
+      if (trovato) {
+        const { error: updateError } = await supabase
+          .from('universi')
+          .update({ mappa_json: mappa })
+          .eq('id', universoId);
+          
+        if (updateError) console.error("⚠️ Errore salvataggio mappa:", updateError);
+        else console.log("💾 Mappa aggiornata permanentemente nel Database!");
+      }
+    }
+    // ============================================================================
+
+    return { 
+      success: true, 
+      generated_content: generatedContent 
+    };
+
+  } catch (error: any) {
+    console.error("❌ Errore generateContentAction:", error);
+    return { success: false, error: error.message || "Errore di connessione." };
+  }
+}
+
+// 6. AZIONE: IL BIG BANG (Generazione Mappa Iniziale)
+export async function inizializzaUniversoAction(universoId: string, themeColor: string = "#6366f1") {
+  const supabase = await getSupabase(); // Usa la tua funzione helper
+
+  // 🛡️ Sicurezza: Chi sta premendo il bottone?
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return { error: "Non autorizzato. Fai il login." };
+
+  try {
+    const pythonApiUrl = process.env.PYTHON_BACKEND_URL || "http://127.0.0.1:8000";
+    
+    // 1. Chiamiamo il backend Python per fare i calcoli pesanti
+    const response = await fetch(`${pythonApiUrl}/init-universe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        universo_id: universoId,
+        theme_color: themeColor
+      })
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      return { error: `Errore dai Motori IA: ${errorText}` };
+    }
+
+    const data = await response.json();
+    const constellations = data.constellations;
+
+    // 2. Salviamo l'intera mappa stellare su Supabase!
+    const { error: dbError } = await supabase
+      .from('universi')
+      .update({ mappa_json: constellations })
+      .eq('id', universoId)
+      .eq('user_id', user.id); // Check di sicurezza extra
+
+    if (dbError) return { error: "Errore durante il salvataggio della mappa in archivio." };
+
+    // 3. Ricarichiamo la pagina per mostrare i pianeti
+    revalidatePath(`/universo/${universoId}`);
+    return { success: true };
+
+  } catch (error: any) {
+    console.error("Errore critico Big Bang:", error);
+    return { error: "Il server IA non risponde. Assicurati che Python sia acceso." };
+  }
+}
+
+export async function salvaProgressoStudio(
+  universoId: string,
+  nodoId: string,
+  tipoAttivita: string,
+  totaleDomande: number,
+  erroriTesto: string[]
+) {
+  try {
+    const supabase = await getSupabase();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error("Utente non autenticato");
+
+    const risposteCorrette = totaleDomande - erroriTesto.length;
+    const xp = tipoAttivita === 'quiz' ? 5 + (risposteCorrette * 15) : 20;
+
+    await supabase.from('cronologia_studio').insert({
+      user_id: user.id, universo_id: universoId, nodo_id: nodoId, tipo_attivita: tipoAttivita,
+      punteggio: tipoAttivita === 'quiz' ? `${risposteCorrette}/${totaleDomande}` : null,
+      xp_guadagnati: xp
+    });
+
+    if (erroriTesto.length > 0) {
+      await supabase.from('errori_studente').insert(erroriTesto.map(testo => ({
+        user_id: user.id, universo_id: universoId, nodo_id: nodoId, domanda_testo: testo
+      })));
+    }
+
+    return { success: true, xpGuadagnati: xp };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
