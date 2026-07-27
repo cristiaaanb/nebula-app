@@ -1,7 +1,7 @@
 // app/universo/[id]/esplora/page.tsx
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, notFound } from "next/navigation";
 import EsploraClient from "./EsploraClient";
 
 // 🚀 IL FIX DEFINITIVO CACHE: Vietiamo a Next.js di usare vecchie fotografie
@@ -26,19 +26,17 @@ export default async function EsploraPage({ params }: PageProps) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  // 🚀 Ora peschiamo l'Universo (che includerà anche la colonna mappa_json piena!)
+  // 🛡️ Filtriamo direttamente per user_id: se l'universo non esiste O non è
+  // dell'utente loggato, la query non restituisce righe -> notFound()
   const { data: universo } = await supabase
     .from('universi')
     .select('*')
     .eq('id', id)
+    .eq('user_id', user.id)
     .single();
 
   if (!universo) {
-    return (
-      <div className="w-full h-screen bg-[#080808] flex items-center justify-center text-white">
-        Errore 404: Universo disperso nel vuoto cosmico.
-      </div>
-    );
+    notFound();
   }
 
   // Passiamo il dato GREZZO al client. 

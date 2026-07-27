@@ -2,11 +2,21 @@ import { NextResponse } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 
+// 🛡️ Whitelist dei soli path interni verso cui questo redirect può puntare.
+// Non fidarsi mai del parametro "next" in arrivo dalla query string: senza
+// whitelist un attaccante potrebbe costruire un link che sembra puntare al
+// nostro dominio ma reindirizza altrove dopo il login (open redirect/phishing).
+const ALLOWED_NEXT_PATHS = ['/', '/aggiorna-password']
+
+function resolveNext(rawNext: string | null): string {
+  if (rawNext && ALLOWED_NEXT_PATHS.includes(rawNext)) return rawNext
+  return '/'
+}
+
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url)
   const code = searchParams.get('code')
-  // Se c'è un next url, lo usiamo, altrimenti andiamo alla home
-  const next = searchParams.get('next') ?? '/'
+  const next = resolveNext(searchParams.get('next'))
 
   if (code) {
     const cookieStore = await cookies()

@@ -61,8 +61,6 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
     return () => clearTimeout(timer);
   }, []);
 
-  const [updateTrigger, setUpdateTrigger] = useState(0);
-
   // Controllo di Sicurezza Assoluto: Se mancano i dati dal server
   if (!initialUniverseData) {
     return (
@@ -98,11 +96,27 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
   const rawNodesJSON = useMemo(() => {
     if (!activeSystem || !activeSystem.graph || !activeSystem.graph.nodes) return "[]";
     return JSON.stringify(
-      activeSystem.graph.nodes.map(({ id, label, color, size, type, parent, isGenerated }: any) => ({ 
-        id, label, color, size, type, parent, isGenerated 
+      activeSystem.graph.nodes.map(({ id, label, color, size, type, parent, isGenerated }: any) => ({
+        id, label, color, size, type, parent, isGenerated
       }))
     );
-  }, [activeSystem, updateTrigger]); 
+  }, [activeSystem]);
+
+  // 🛡️ Aggiornamento immutabile: la fonte di verità resta activeSystem/mappa_json,
+  // niente mutazioni dirette sull'oggetto node (vedi LearningHub)
+  const handleNodeUpdate = (nodeId: string, updates: Partial<NodeData>) => {
+    setActiveSystem(prev => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        graph: {
+          ...prev.graph,
+          nodes: prev.graph.nodes.map(n => (n.id === nodeId ? { ...n, ...updates } : n)),
+        },
+      };
+    });
+    setSelectedTopic(prev => (prev && prev.id === nodeId ? { ...prev, ...updates } : prev));
+  };
 
   const handleSystemChange = (cost: ConstellationData, sys: SystemData) => {
     if (!activeSystem || sys.id === activeSystem.id) return;
@@ -225,9 +239,9 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
         <LearningHub
           topic={selectedTopic}
           systemName={activeSystem.name}
-          universoId={initialUniverseData.id} 
+          universoId={initialUniverseData.id}
           onClose={() => setSelectedTopic(null)}
-          onUpdateSuccess={() => setUpdateTrigger(prev => prev + 1)}
+          onNodeUpdate={handleNodeUpdate}
         />
       )}
     </main>

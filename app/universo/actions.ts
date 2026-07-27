@@ -49,6 +49,16 @@ export async function caricaMaterialeAction(formData: FormData) {
   const file = formData.get("file") as File;
   const universo_id = formData.get("universo_id") as string;
 
+  // 🛡️ Verifica che l'universo appartenga all'utente
+  const { data: universo, error: uniCheckError } = await supabase
+    .from('universi')
+    .select('user_id')
+    .eq('id', universo_id)
+    .single();
+
+  if (uniCheckError || !universo) return { error: "Universo non trovato." };
+  if (universo.user_id !== user.id) return { error: "Azione non permessa." };
+
   if (!file || file.size === 0) return { error: "Nessun file selezionato" };
 
   // 🚀 Questo è il percorso esatto che ci serve salvare!
@@ -142,6 +152,16 @@ export async function salvaLinkAction(formData: FormData) {
   const nome_file = formData.get("nome_file") as string;
   const universo_id = formData.get("universo_id") as string;
 
+  // 🛡️ Verifica che l'universo appartenga all'utente
+  const { data: universo, error: uniCheckError } = await supabase
+    .from('universi')
+    .select('user_id')
+    .eq('id', universo_id)
+    .single();
+
+  if (uniCheckError || !universo) return { error: "Universo non trovato." };
+  if (universo.user_id !== user.id) return { error: "Azione non permessa." };
+
   await supabase.from("materiali").insert([{
     universo_id,
     user_id: user.id,
@@ -157,7 +177,20 @@ export async function salvaLinkAction(formData: FormData) {
 export async function eliminaMaterialeAction(materialeId: string, universoId: string, formData?: FormData) {
   try {
     const supabase = await getSupabase();
-    
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) return { error: "Non autorizzato. Fai il login." };
+
+    // 🛡️ Verifica che il materiale appartenga all'utente prima di eliminarlo
+    const { data: materiale, error: checkError } = await supabase
+      .from("materiali")
+      .select("user_id")
+      .eq("id", materialeId)
+      .single();
+
+    if (checkError || !materiale) return { error: "Materiale non trovato." };
+    if (materiale.user_id !== user.id) return { error: "Azione non permessa." };
+
     // Eliminiamo il record dal database
     const { error } = await supabase
       .from("materiali")
@@ -190,6 +223,21 @@ export async function generateContentAction(
 ){
   try {
     const supabase = await getSupabase(); // Recupera il tuo client Supabase
+
+    // 🛡️ Sicurezza: Chi sta premendo il bottone?
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) return { success: false, error: "Non autorizzato. Fai il login." };
+
+    // 🛡️ Verifica che l'universo appartenga all'utente PRIMA di chiamare il backend Python
+    const { data: universo, error: uniCheckError } = await supabase
+      .from('universi')
+      .select('user_id')
+      .eq('id', universoId)
+      .single();
+
+    if (uniCheckError || !universo) return { success: false, error: "Universo non trovato." };
+    if (universo.user_id !== user.id) return { success: false, error: "Azione non permessa." };
+
     const pythonApiUrl = process.env.PYTHON_BACKEND_URL || "http://127.0.0.1:8000";
 
     const payload = {

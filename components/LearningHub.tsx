@@ -10,12 +10,12 @@ interface LearningHubProps {
   systemName: string;
   universoId?: string;
   onClose: () => void;
-  onUpdateSuccess?: () => void; 
+  onNodeUpdate?: (nodeId: string, updates: Partial<NodeData>) => void;
 }
 
 type ViewState = "generate" | "summary" | "quiz" | "flashcards";
 
-export default function LearningHub({ topic, systemName, universoId: propUniversoId = "", onClose, onUpdateSuccess }: LearningHubProps) {
+export default function LearningHub({ topic, systemName, universoId: propUniversoId = "", onClose, onNodeUpdate }: LearningHubProps) {
   
   const params = useParams();
   const universoId = (params?.id as string) || propUniversoId; 
@@ -52,26 +52,27 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
     try {
       const result = await generateContentAction(
         universoId,
-        topic.id, 
-        topic.label, 
+        topic.id,
+        topic.label,
         systemName, // 🚀 AGGIUNTO QUI! Lo passiamo all'azione
         typeToGenerate as "summary" | "quiz" | "flashcards",
         difficulty,
         contentLength,
-        focusOnError
+        focusOnError,
+        focusOnError ? quizMistakes : []
       );
 
       if (!result.success) throw new Error(result.error);
-      
-      topic.isGenerated = true;
-      if (!topic.content) topic.content = { summary: [], quiz: [], flashcards: [] };
 
+      const updatedContent = topic.content || { summary: [], quiz: [], flashcards: [] };
       const generatedData = result.generated_content;
 
-      if (typeToGenerate === "summary") topic.content.summary = generatedData.summary || [];
-      else if (typeToGenerate === "quiz") topic.content.quiz = generatedData.quiz || [];
-      else if (typeToGenerate === "flashcards") topic.content.flashcards = generatedData.flashcards || [];
-      
+      if (typeToGenerate === "summary") updatedContent.summary = generatedData.summary || [];
+      else if (typeToGenerate === "quiz") updatedContent.quiz = generatedData.quiz || [];
+      else if (typeToGenerate === "flashcards") updatedContent.flashcards = generatedData.flashcards || [];
+
+      onNodeUpdate?.(topic.id, { isGenerated: true, content: updatedContent });
+
       setQuizFinished(false);
       setCurrentQuestionIndex(0);
       setSelectedAnswer(null); 
@@ -83,9 +84,7 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
       setIsFlipped(false);
       setFocusOnError(false);
 
-      if (onUpdateSuccess) onUpdateSuccess();
-      
-      setActiveView(typeToGenerate); 
+      setActiveView(typeToGenerate);
 
     } catch (err) {
       console.error("Generazione fallita:", err);
@@ -121,8 +120,6 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
           );
           if (result.success) {
             setEarnedXp(result.xpGuadagnati || 0);
-            topic.isGenerated = true;
-            if (onUpdateSuccess) onUpdateSuccess();
           }
         } catch(e) { console.error("Errore salvataggio progresso"); }
       }

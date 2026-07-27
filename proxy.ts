@@ -1,7 +1,7 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request: {
       headers: request.headers,
@@ -52,7 +52,7 @@ export async function middleware(request: NextRequest) {
   return supabaseResponse
 }
 
-// Diciamo al middleware su quali pagine deve attivarsi (escludiamo immagini, file statici, ecc.)
+// Diciamo al proxy su quali pagine deve attivarsi (escludiamo immagini, file statici, ecc.)
 export const config = {
   matcher: [
     '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { redirect, notFound } from "next/navigation";
 import { caricaMaterialeAction, salvaLinkAction } from "../actions";
 import MaterialiGrid from "./MaterialiGrid";
 
@@ -34,17 +35,23 @@ export default async function DettaglioUniverso({ params }: PageProps) {
     }
   );
 
-  const { data: universo } = await supabase.from('universi').select('*').eq('id', id).single();
-  const { data: materiali } = await supabase.from('materiali').select('*').eq('universo_id', id).order('created_at', { ascending: false });
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+
+  // 🛡️ Filtriamo direttamente per user_id: se l'universo non esiste O non è
+  // dell'utente loggato, la query non restituisce righe -> notFound()
+  const { data: universo } = await supabase
+    .from('universi')
+    .select('*')
+    .eq('id', id)
+    .eq('user_id', user.id)
+    .single();
 
   if (!universo) {
-    return (
-      <main className="min-h-screen bg-black text-white p-8 flex flex-col items-center justify-center">
-        <h1 className="text-2xl font-bold mb-4">Universo Inesplorato o Distrutto.</h1>
-        <Link href="/" className="text-indigo-400 underline">Torna alla Plancia</Link>
-      </main>
-    );
+    notFound();
   }
+
+  const { data: materiali } = await supabase.from('materiali').select('*').eq('universo_id', id).order('created_at', { ascending: false });
 
   return (
     <main className="min-h-screen bg-[#030014] bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(120,119,198,0.3),rgba(255,255,255,0))] text-white p-8 relative overflow-hidden">
@@ -85,7 +92,13 @@ export default async function DettaglioUniverso({ params }: PageProps) {
             <div className="bg-white/[0.03] backdrop-blur-xl p-6 rounded-3xl border border-white/10 flex flex-col gap-6">
               
               {/* Form Carica File */}
-              <form action={caricaMaterialeAction} className="flex flex-col gap-3 p-5 bg-black/40 border border-white/5 rounded-2xl hover:border-indigo-500/50 transition-all group/form">
+              <form
+                action={async (formData: FormData) => {
+                  "use server";
+                  await caricaMaterialeAction(formData);
+                }}
+                className="flex flex-col gap-3 p-5 bg-black/40 border border-white/5 rounded-2xl hover:border-indigo-500/50 transition-all group/form"
+              >
                 <input type="hidden" name="universo_id" value={universo.id} />
                 <label className="text-xs text-indigo-300 font-bold uppercase tracking-wider flex items-center gap-2">
                   <span className="text-lg">📄</span> Carica File Locale
@@ -102,7 +115,13 @@ export default async function DettaglioUniverso({ params }: PageProps) {
               </form>
 
               {/* Form Inserisci Link */}
-              <form action={salvaLinkAction} className="flex flex-col gap-3 p-5 bg-black/40 border border-white/5 rounded-2xl hover:border-purple-500/50 transition-all group/form">
+              <form
+                action={async (formData: FormData) => {
+                  "use server";
+                  await salvaLinkAction(formData);
+                }}
+                className="flex flex-col gap-3 p-5 bg-black/40 border border-white/5 rounded-2xl hover:border-purple-500/50 transition-all group/form"
+              >
                 <input type="hidden" name="universo_id" value={universo.id} />
                 <label className="text-xs text-purple-300 font-bold uppercase tracking-wider flex items-center gap-2">
                   <span className="text-lg">🔗</span> Inserisci Link Web
