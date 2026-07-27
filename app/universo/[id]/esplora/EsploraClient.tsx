@@ -147,7 +147,7 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
           <p className="text-gray-400 mb-8 text-sm leading-relaxed">
             I materiali di <span className="text-white font-semibold">{initialUniverseData.nome || initialUniverseData.name}</span> sono nei nostri archivi, ma lo spazio 3D non è ancora stato calcolato.
           </p>
-          <BigBangButton universoId={initialUniverseData.id} themeColor="#6366f1" />
+          <BigBangButton universoId={initialUniverseData.id} tema={initialUniverseData.tema || "default"} />
           <button onClick={() => router.push('/')} className="mt-8 text-xs text-white/30 hover:text-white/80 transition-colors uppercase tracking-widest">
             ← Torna alla Dashboard
           </button>
@@ -219,9 +219,11 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
             <SpaceCanvas
               rawNodesJSON={rawNodesJSON}
               systemTheme={activeSystem.theme}
+              universeTheme={initialUniverseData.tema || "default"}
               isWarping={isWarping}
               warpState={warpState}
               warpColor={warpColor}
+              selectedId={selectedTopic?.id ?? null}
               onSelectId={(id) => {
                 const node = activeSystem.graph.nodes.find((n: any) => n.id === id) ?? null;
                 setSelectedTopic(node);

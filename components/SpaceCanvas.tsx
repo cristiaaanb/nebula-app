@@ -13,20 +13,37 @@ interface NodeWithPos extends NodeData {
 interface SpaceCanvasProps {
   rawNodesJSON: string;
   systemTheme: string;
+  universeTheme?: string;
   isWarping: boolean;
   warpState: string;
   warpColor: string;
+  selectedId?: string | null;
   onSelectId: (id: string) => void;
 }
 
+// 🛡️ Decluttering label 3D: sotto questa distanza dalla camera l'etichetta
+// breve compare anche senza hover (LOD); sopra, solo su hover/selezione.
+const NEAR_LABEL_DISTANCE = 14;
+// Se un pianeta ha più lune di questa soglia, le raggruppa in un badge "×N"
+// finché la camera non si avvicina abbastanza o l'utente ci clicca sopra.
+const CLUSTER_MIN_MOONS = 6;
+const CLUSTER_EXPAND_DISTANCE = 10;
+
+// 🛡️ Mappa esplicita: il tema di SFONDO è una proprietà dell'universo
+// (scelto in creazione, salvato su universi.tema), non del singolo sistema
+// solare -- il colore per-sistema resta usato solo per orbite/nodi/luci.
+const UNIVERSE_THEME_TEXTURES: Record<string, string> = {
+  default: "/textures/nebula_default.jpg",
+  gold: "/textures/nebula_gold.jpg",
+  purple: "/textures/nebula_purple.jpg",
+};
+
 // ─── COMPONENTE 1: SFONDO FOTOGRAFICO REALE DINAMICO ──────────────────
-function DynamicBackground({ systemTheme, warpState }: { systemTheme: string; warpState: string }) {
-  // Sceglie la texture reale in base al colore del tema del sistema solare
+function DynamicBackground({ universeTheme }: { universeTheme: string }) {
+  // Sceglie la texture reale in base al tema dell'universo (non al colore del sistema)
   const textureUrl = useMemo(() => {
-    if (systemTheme === "#facc15") return "/textures/nebula_gold.jpg";    // Tema Giallo / Sole
-    if (systemTheme === "#c084fc") return "/textures/nebula_purple.jpg";  // Tema Viola / Link
-    return "/textures/nebula_default.jpg";                               // Tema Base / Blu-Azzurro
-  }, [systemTheme, warpState]);
+    return UNIVERSE_THEME_TEXTURES[universeTheme] || UNIVERSE_THEME_TEXTURES.default;
+  }, [universeTheme]);
 
   const texture = useTexture(textureUrl);
   const bgRef = useRef<THREE.Mesh>(null);
@@ -126,15 +143,26 @@ function ProceduralGalaxy({ themeColor }: { themeColor: string }) {
 }
 
 // ─── COMPONENTE 3: SINGOLO NODO INTERATTIVO (SOLE / PIANETI / LUNE) ──
-function SpaceNode({ node, onSelect }: { node: NodeWithPos; onSelect: (id: string) => void }) {
+function SpaceNode({ node, onSelect, isSelected = false }: { node: NodeWithPos; onSelect: (id: string) => void; isSelected?: boolean }) {
   const meshRef = useRef<THREE.Mesh>(null);
   const [hovered, setHovered] = useState(false);
+  const [nearCamera, setNearCamera] = useState(false);
+  const wasNear = useRef(false);
+  const worldPos = useMemo(() => new THREE.Vector3(...node.pos), [node.pos]);
 
-  useFrame(() => {
+  useFrame(({ camera }) => {
     if (meshRef.current) {
       meshRef.current.rotation.y += node.type === "sun" ? 0.002 : 0.01;
     }
+    // LOD: mostra l'etichetta senza hover solo quando la camera è abbastanza vicina
+    const isNear = camera.position.distanceTo(worldPos) < NEAR_LABEL_DISTANCE;
+    if (isNear !== wasNear.current) {
+      wasNear.current = isNear;
+      setNearCamera(isNear);
+    }
   });
+
+  const showLabel = hovered || isSelected || nearCamera;
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation(); 
@@ -170,21 +198,77 @@ function SpaceNode({ node, onSelect }: { node: NodeWithPos; onSelect: (id: strin
         
       </mesh>
 
-      <Html distanceFactor={15} center position={[0, -node.size - 0.8, 0]} style={{ pointerEvents: 'none' }}>
-        <div className="flex flex-col items-center justify-center transition-all duration-300" style={{ opacity: hovered ? 1 : 0.6 }}>
-          <div className="text-white text-[11px] uppercase tracking-[0.2em] whitespace-nowrap bg-black/60 px-3 py-1.5 rounded-md backdrop-blur-md border border-white/10 shadow-xl">
-            {node.label}
+      {showLabel && (
+        <Html distanceFactor={15} center position={[0, -node.size - 0.8, 0]} style={{ pointerEvents: 'none' }}>
+          <div className="flex flex-col items-center justify-center transition-all duration-300">
+            <div className="text-white text-[11px] uppercase tracking-[0.2em] whitespace-nowrap bg-black/60 px-3 py-1.5 rounded-md backdrop-blur-md border border-white/10 shadow-xl">
+              {node.label}
+            </div>
+            {hovered && <div className="mt-2 w-1 h-1 rounded-full bg-white animate-ping" />}
           </div>
-          {hovered && <div className="mt-2 w-1 h-1 rounded-full bg-white animate-ping" />}
+        </Html>
+      )}
+    </group>
+  );
+}
+
+// ─── COMPONENTE 3B: CLUSTER DI LUNE RAVVICINATE ──────────────────────
+// Sotto CLUSTER_MIN_MOONS lune per pianeta, le mostra sempre singole.
+// Sopra, le raggruppa in un badge "×N" finché la camera non si avvicina
+// (CLUSTER_EXPAND_DISTANCE) o l'utente non ci clicca sopra.
+function MoonCluster({ moons, onSelect, selectedId }: { moons: NodeWithPos[]; onSelect: (id: string) => void; selectedId?: string | null }) {
+  const centroid = useMemo<[number, number, number]>(() => {
+    const sum = moons.reduce((acc, m) => [acc[0] + m.pos[0], acc[1] + m.pos[1], acc[2] + m.pos[2]], [0, 0, 0]);
+    return [sum[0] / moons.length, sum[1] / moons.length, sum[2] / moons.length];
+  }, [moons]);
+
+  const worldPos = useMemo(() => new THREE.Vector3(...centroid), [centroid]);
+  const [forcedOpen, setForcedOpen] = useState(false);
+  const [nearCamera, setNearCamera] = useState(false);
+  const wasNear = useRef(false);
+
+  useFrame(({ camera }) => {
+    const isNear = camera.position.distanceTo(worldPos) < CLUSTER_EXPAND_DISTANCE;
+    if (isNear !== wasNear.current) {
+      wasNear.current = isNear;
+      setNearCamera(isNear);
+    }
+  });
+
+  // Se la selezione corrente appartiene a questo cluster, tienilo aperto
+  const containsSelected = !!selectedId && moons.some(m => m.id === selectedId);
+
+  if (forcedOpen || nearCamera || containsSelected) {
+    return (
+      <>
+        {moons.map(m => (
+          <SpaceNode key={m.id} node={m} onSelect={onSelect} isSelected={m.id === selectedId} />
+        ))}
+      </>
+    );
+  }
+
+  return (
+    <group position={centroid}>
+      <mesh
+        onClick={(e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); setForcedOpen(true); }}
+        onPointerOver={(e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); document.body.style.cursor = "pointer"; }}
+        onPointerOut={(e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); document.body.style.cursor = "default"; }}
+      >
+        <sphereGeometry args={[0.6, 16, 16]} />
+        <meshStandardMaterial color="#9ca3af" emissive="#4b5563" emissiveIntensity={0.4} roughness={0.4} metalness={0.6} />
+      </mesh>
+      <Html distanceFactor={15} center position={[0, 1, 0]} style={{ pointerEvents: 'none' }}>
+        <div className="text-white text-[11px] font-bold bg-black/70 px-2.5 py-1 rounded-full border border-white/10 backdrop-blur-md whitespace-nowrap">
+          ×{moons.length}
         </div>
-        
       </Html>
     </group>
   );
 }
 
 // ─── COMPONENTE 4: SCENA INTERNA THREE.JS ─────────────────────────────
-function Scene({ rawNodesJSON, onSelectId, systemTheme, warpState }: { rawNodesJSON: string, onSelectId: (id: string) => void, systemTheme: string, warpState: string }) {
+function Scene({ rawNodesJSON, onSelectId, systemTheme, universeTheme, warpState, selectedId }: { rawNodesJSON: string, onSelectId: (id: string) => void, systemTheme: string, universeTheme: string, warpState: string, selectedId?: string | null }) {
   const nodes = useMemo(() => {
     try {
       const parsed: NodeData[] = JSON.parse(rawNodesJSON);
@@ -236,6 +320,18 @@ function Scene({ rawNodesJSON, onSelectId, systemTheme, warpState }: { rawNodesJ
       .map(n => Math.sqrt(n.pos[0] ** 2 + n.pos[2] ** 2));
   }, [nodes]);
 
+  // Raggruppa le lune per pianeta genitore, per decidere se mostrarle
+  // singole o come cluster "×N" (vedi MoonCluster)
+  const moonGroups = useMemo(() => {
+    const groups = new Map<string, NodeWithPos[]>();
+    nodes.filter(n => n.type === "moon").forEach(m => {
+      const key = m.parent || "orphan";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(m);
+    });
+    return groups;
+  }, [nodes]);
+
   return (
     <>
       {/* Luci ambientali ed enfasi sul punto centrale */}
@@ -244,7 +340,7 @@ function Scene({ rawNodesJSON, onSelectId, systemTheme, warpState }: { rawNodesJ
       <directionalLight position={[10, 20, 10]} intensity={0.5} />
 
       {/* 🚀 LAYER SFONDO 1: Texture fotografica reale filtrata */}
-      <DynamicBackground systemTheme={systemTheme} warpState={warpState} />
+      <DynamicBackground universeTheme={universeTheme} />
 
       {/* 🚀 LAYER SFONDO 2: Nuvola cosmica a particelle matematiche */}
       <ProceduralGalaxy themeColor={systemTheme} />
@@ -298,11 +394,20 @@ function Scene({ rawNodesJSON, onSelectId, systemTheme, warpState }: { rawNodesJ
         })}
       </group>
 
-      {/* Render dei corpi celesti */}
+      {/* Render dei corpi celesti: sole/pianeti sempre singoli, lune raggruppate se numerose */}
       <group>
-        {nodes.map(node => (
-          <SpaceNode key={node.id} node={node} onSelect={onSelectId} />
+        {nodes.filter(n => n.type !== "moon").map(node => (
+          <SpaceNode key={node.id} node={node} onSelect={onSelectId} isSelected={node.id === selectedId} />
         ))}
+        {Array.from(moonGroups.entries()).map(([parentId, moons]) =>
+          moons.length > CLUSTER_MIN_MOONS ? (
+            <MoonCluster key={`cluster-${parentId}`} moons={moons} onSelect={onSelectId} selectedId={selectedId} />
+          ) : (
+            moons.map(m => (
+              <SpaceNode key={m.id} node={m} onSelect={onSelectId} isSelected={m.id === selectedId} />
+            ))
+          )
+        )}
       </group>
 
       {/* Controlli fluidi con scivolamento e frizione temporizzata */}
@@ -321,7 +426,7 @@ function Scene({ rawNodesJSON, onSelectId, systemTheme, warpState }: { rawNodesJ
 }
 
 // ─── COMPONENTE PRINCIPALE (EXPORT) ──────────────────────────────────
-export default function SpaceCanvas({ rawNodesJSON, systemTheme, isWarping, warpState, warpColor, onSelectId }: SpaceCanvasProps) {
+export default function SpaceCanvas({ rawNodesJSON, systemTheme, universeTheme = "default", isWarping, warpState, warpColor, selectedId = null, onSelectId }: SpaceCanvasProps) {
   
   let overlayStyle = {};
   let overlayClasses = "duration-1000";
@@ -354,10 +459,12 @@ export default function SpaceCanvas({ rawNodesJSON, systemTheme, isWarping, warp
         <Canvas camera={{ position: [0, 15, 30], fov: 45 }} gl={{ antialias: true }} dpr={[1, 2]} frameloop="always">
           <Scene 
             key={warpState === "constellation" ? rawNodesJSON : "scene"} 
-            rawNodesJSON={rawNodesJSON} 
-            onSelectId={onSelectId} 
-            systemTheme={systemTheme} 
+            rawNodesJSON={rawNodesJSON}
+            onSelectId={onSelectId}
+            systemTheme={systemTheme}
+            universeTheme={universeTheme}
             warpState={warpState}
+            selectedId={selectedId}
           />
         </Canvas>
       </div>

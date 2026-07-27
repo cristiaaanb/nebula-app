@@ -25,11 +25,13 @@ export async function creaUniversoAction(formData: FormData) {
 
   const nome = formData.get("nome") as string;
   const descrizione = formData.get("descrizione") as string;
+  const temaRicevuto = formData.get("tema") as string;
+  const tema = ["default", "gold", "purple"].includes(temaRicevuto) ? temaRicevuto : "default";
 
   // Inserisci nel cassetto degli universi
   const { data, error } = await supabase
     .from("universi")
-    .insert([{ nome, descrizione, user_id: user.id }])
+    .insert([{ nome, descrizione, tema, user_id: user.id }])
     .select()
     .single();
 

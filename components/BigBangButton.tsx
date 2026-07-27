@@ -3,7 +3,15 @@
 import { useState } from "react";
 import { inizializzaUniversoAction } from "@/app/universo/actions";
 
-export default function BigBangButton({ universoId, themeColor = "#6366f1" }: { universoId: string, themeColor?: string }) {
+// 🛡️ Mappa esplicita tema universo -> colore hex inviato al backend Python
+// (stesso tema scelto in creazione, non più un valore hardcoded)
+const TEMA_TO_HEX: Record<string, string> = {
+  default: "#6366f1",
+  gold: "#facc15",
+  purple: "#c084fc",
+};
+
+export default function BigBangButton({ universoId, tema = "default" }: { universoId: string, tema?: string }) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState("");
 
@@ -12,6 +20,7 @@ export default function BigBangButton({ universoId, themeColor = "#6366f1" }: { 
     setError("");
 
     try {
+      const themeColor = TEMA_TO_HEX[tema] || TEMA_TO_HEX.default;
       const result = await inizializzaUniversoAction(universoId, themeColor);
       
       if (result?.error) {

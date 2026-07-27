@@ -41,6 +41,33 @@ export default function NuovoUniversoPage() {
               />
             </div>
 
+            <div>
+              <label className="text-indigo-200/70 text-xs font-semibold tracking-wider mb-3 block uppercase">Tema Spaziale</label>
+              <div className="grid grid-cols-3 gap-3">
+                <label className="cursor-pointer">
+                  <input type="radio" name="tema" value="default" defaultChecked className="peer sr-only" />
+                  <div className="flex flex-col items-center gap-2 py-4 rounded-xl border border-white/10 bg-black/30 peer-checked:border-indigo-400 peer-checked:bg-indigo-500/10 transition-all">
+                    <span className="w-6 h-6 rounded-full" style={{ background: "#6366f1" }} />
+                    <span className="text-xs text-white/70">Nebula Blu</span>
+                  </div>
+                </label>
+                <label className="cursor-pointer">
+                  <input type="radio" name="tema" value="gold" className="peer sr-only" />
+                  <div className="flex flex-col items-center gap-2 py-4 rounded-xl border border-white/10 bg-black/30 peer-checked:border-yellow-400 peer-checked:bg-yellow-500/10 transition-all">
+                    <span className="w-6 h-6 rounded-full" style={{ background: "#facc15" }} />
+                    <span className="text-xs text-white/70">Nebula Oro</span>
+                  </div>
+                </label>
+                <label className="cursor-pointer">
+                  <input type="radio" name="tema" value="purple" className="peer sr-only" />
+                  <div className="flex flex-col items-center gap-2 py-4 rounded-xl border border-white/10 bg-black/30 peer-checked:border-purple-400 peer-checked:bg-purple-500/10 transition-all">
+                    <span className="w-6 h-6 rounded-full" style={{ background: "#c084fc" }} />
+                    <span className="text-xs text-white/70">Nebula Viola</span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
             <button type="submit" className="mt-4 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold py-4 rounded-xl transition-all shadow-[0_0_20px_rgba(99,102,241,0.4)] hover:shadow-[0_0_30px_rgba(168,85,247,0.6)]">
               Genera Spazio
             </button>
