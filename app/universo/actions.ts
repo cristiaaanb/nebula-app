@@ -25,13 +25,11 @@ export async function creaUniversoAction(formData: FormData) {
 
   const nome = formData.get("nome") as string;
   const descrizione = formData.get("descrizione") as string;
-  const temaRicevuto = formData.get("tema") as string;
-  const tema = ["default", "gold", "purple"].includes(temaRicevuto) ? temaRicevuto : "default";
 
   // Inserisci nel cassetto degli universi
   const { data, error } = await supabase
     .from("universi")
-    .insert([{ nome, descrizione, tema, user_id: user.id }])
+    .insert([{ nome, descrizione, user_id: user.id }])
     .select()
     .single();
 
@@ -373,7 +371,11 @@ export async function inizializzaUniversoAction(universoId: string, themeColor: 
     if (dbError) return { error: "Errore durante il salvataggio della mappa in archivio." };
 
     // 3. Ricarichiamo la pagina per mostrare i pianeti
+    // 🛡️ Il Big Bang parte da /esplora (dove sta BigBangButton), non dalla
+    // pagina di dettaglio: revalidare solo /universo/[id] lasciava la pagina
+    // /esplora con i dati vecchi (schermo nero) finché non si ricaricava a mano
     revalidatePath(`/universo/${universoId}`);
+    revalidatePath(`/universo/${universoId}/esplora`);
     return { success: true };
 
   } catch (error: any) {
@@ -397,20 +399,129 @@ export async function salvaProgressoStudio(
     const risposteCorrette = totaleDomande - erroriTesto.length;
     const xp = tipoAttivita === 'quiz' ? 5 + (risposteCorrette * 15) : 20;
 
-    await supabase.from('cronologia_studio').insert({
+    // 🛡️ Supabase non lancia da solo un'eccezione sugli errori di query (es. RLS
+    // che blocca l'insert): va controllato esplicitamente il campo "error",
+    // altrimenti un insert silenziosamente fallito veniva riportato come successo
+    const { error: cronologiaError } = await supabase.from('cronologia_studio').insert({
       user_id: user.id, universo_id: universoId, nodo_id: nodoId, tipo_attivita: tipoAttivita,
       punteggio: tipoAttivita === 'quiz' ? `${risposteCorrette}/${totaleDomande}` : null,
       xp_guadagnati: xp
     });
 
+    if (cronologiaError) {
+      console.error("Errore insert cronologia_studio:", cronologiaError);
+      return { success: false, error: cronologiaError.message };
+    }
+
     if (erroriTesto.length > 0) {
-      await supabase.from('errori_studente').insert(erroriTesto.map(testo => ({
+      const { error: erroriError } = await supabase.from('errori_studente').insert(erroriTesto.map(testo => ({
         user_id: user.id, universo_id: universoId, nodo_id: nodoId, domanda_testo: testo
       })));
+      if (erroriError) console.error("Errore insert errori_studente:", erroriError);
     }
 
     return { success: true, xpGuadagnati: xp };
   } catch (error: any) {
     return { success: false, error: error.message };
   }
+}
+
+// 8. AZIONE: RECUPERA L'ULTIMO TENTATIVO PER UN NODO (per il riepilogo prima di riaprirlo)
+export async function getUltimoTentativoAction(universoId: string, nodoId: string) {
+  const supabase = await getSupabase();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { found: false as const };
+
+  // 🛡️ Verifica che l'universo appartenga all'utente
+  const { data: universo } = await supabase
+    .from('universi')
+    .select('user_id')
+    .eq('id', universoId)
+    .eq('user_id', user.id)
+    .single();
+
+  if (!universo) return { found: false as const };
+
+  const { data: ultimo, error: ultimoError } = await supabase
+    .from('cronologia_studio')
+    .select('tipo_attivita, punteggio, creato_il')
+    .eq('universo_id', universoId)
+    .eq('nodo_id', nodoId)
+    .eq('user_id', user.id)
+    .order('creato_il', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (ultimoError) console.error("Errore lettura cronologia_studio:", ultimoError);
+  if (!ultimo) return { found: false as const };
+
+  const { data: errori, error: erroriError } = await supabase
+    .from('errori_studente')
+    .select('domanda_testo')
+    .eq('universo_id', universoId)
+    .eq('nodo_id', nodoId)
+    .eq('user_id', user.id);
+
+  if (erroriError) console.error("Errore lettura errori_studente:", erroriError);
+
+  return {
+    found: true as const,
+    tipoAttivita: ultimo.tipo_attivita as string,
+    punteggio: ultimo.punteggio as string | null,
+    dataTentativo: ultimo.creato_il as string,
+    mistakes: (errori || []).map(e => e.domanda_testo as string),
+  };
+}
+
+// 9. AZIONE: DATI PROFILO (XP totali, livello, universi creati, streak)
+export async function getProfiloAction() {
+  const supabase = await getSupabase();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return null;
+
+  const { data: cronologia, error: cronologiaError } = await supabase
+    .from('cronologia_studio')
+    .select('xp_guadagnati, creato_il')
+    .eq('user_id', user.id);
+
+  if (cronologiaError) console.error("Errore lettura cronologia_studio (profilo):", cronologiaError);
+
+  const { count: numeroUniversi } = await supabase
+    .from('universi')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', user.id);
+
+  const righe = cronologia || [];
+  const xpTotali = righe.reduce((tot, r) => tot + (r.xp_guadagnati || 0), 0);
+  const livello = Math.floor(xpTotali / 100) + 1;
+
+  // Streak: giorni consecutivi con almeno un'attività, contando a ritroso da oggi/ieri
+  const giorniUnici = Array.from(
+    new Set(righe.map(r => new Date(r.creato_il as string).toISOString().slice(0, 10)))
+  ).sort().reverse();
+
+  let streak = 0;
+  if (giorniUnici.length > 0) {
+    const oggi = new Date();
+    oggi.setUTCHours(0, 0, 0, 0);
+    const ultimoGiorno = new Date(`${giorniUnici[0]}T00:00:00Z`);
+    const scartoGiorni = Math.round((oggi.getTime() - ultimoGiorno.getTime()) / 86400000);
+
+    if (scartoGiorni <= 1) {
+      let atteso = ultimoGiorno;
+      for (const giorno of giorniUnici) {
+        if (giorno === atteso.toISOString().slice(0, 10)) {
+          streak++;
+          atteso = new Date(atteso.getTime() - 86400000);
+        } else break;
+      }
+    }
+  }
+
+  return {
+    xpTotali,
+    livello,
+    numeroUniversi: numeroUniversi || 0,
+    streak,
+  };
 }

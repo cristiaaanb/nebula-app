@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
-import { Canvas, useFrame, ThreeEvent } from "@react-three/fiber";
+import React, { useMemo, useRef, useState, useEffect } from "react";
+import { Canvas, useFrame, useThree, ThreeEvent } from "@react-three/fiber";
 import { OrbitControls, Html, useTexture } from "@react-three/drei";
 import * as THREE from "three";
 import { NodeData } from "@/app/types"; 
@@ -13,7 +13,7 @@ interface NodeWithPos extends NodeData {
 interface SpaceCanvasProps {
   rawNodesJSON: string;
   systemTheme: string;
-  universeTheme?: string;
+  systemId?: string;
   isWarping: boolean;
   warpState: string;
   warpColor: string;
@@ -29,23 +29,9 @@ const NEAR_LABEL_DISTANCE = 14;
 const CLUSTER_MIN_MOONS = 6;
 const CLUSTER_EXPAND_DISTANCE = 10;
 
-// 🛡️ Mappa esplicita: il tema di SFONDO è una proprietà dell'universo
-// (scelto in creazione, salvato su universi.tema), non del singolo sistema
-// solare -- il colore per-sistema resta usato solo per orbite/nodi/luci.
-const UNIVERSE_THEME_TEXTURES: Record<string, string> = {
-  default: "/textures/nebula_default.jpg",
-  gold: "/textures/nebula_gold.jpg",
-  purple: "/textures/nebula_purple.jpg",
-};
-
-// ─── COMPONENTE 1: SFONDO FOTOGRAFICO REALE DINAMICO ──────────────────
-function DynamicBackground({ universeTheme }: { universeTheme: string }) {
-  // Sceglie la texture reale in base al tema dell'universo (non al colore del sistema)
-  const textureUrl = useMemo(() => {
-    return UNIVERSE_THEME_TEXTURES[universeTheme] || UNIVERSE_THEME_TEXTURES.default;
-  }, [universeTheme]);
-
-  const texture = useTexture(textureUrl);
+// ─── COMPONENTE 1: SFONDO FOTOGRAFICO REALE (fisso per tutti gli universi) ──
+function DynamicBackground() {
+  const texture = useTexture("/textures/nebula.jpg");
   const bgRef = useRef<THREE.Mesh>(null);
 
   useFrame((state) => {
@@ -268,7 +254,63 @@ function MoonCluster({ moons, onSelect, selectedId }: { moons: NodeWithPos[]; on
 }
 
 // ─── COMPONENTE 4: SCENA INTERNA THREE.JS ─────────────────────────────
-function Scene({ rawNodesJSON, onSelectId, systemTheme, universeTheme, warpState, selectedId }: { rawNodesJSON: string, onSelectId: (id: string) => void, systemTheme: string, universeTheme: string, warpState: string, selectedId?: string | null }) {
+// Framing di default della camera (stesso valore del prop iniziale del Canvas):
+// il sole è sempre ricentrato in [0,0,0] per qualunque sistema, quindi questa è
+// la posizione/target "canonica" verso cui rientrare ad ogni cambio sistema.
+const DEFAULT_CAMERA_POS = new THREE.Vector3(0, 15, 30);
+const DEFAULT_CAMERA_TARGET = new THREE.Vector3(0, 0, 0);
+const CAMERA_TRANSITION_MS = 500; // dentro il range 400-600ms richiesto
+
+function easeInOutQuad(t: number) {
+  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+}
+
+// ─── COMPONENTE: RIENTRO FLUIDO DELLA CAMERA AD OGNI CAMBIO SISTEMA ──
+// Nessun nuovo shader/particellare: solo un lerp di camera.position e
+// controls.target verso il framing di default, con easing in-out.
+function CameraRig({ systemId, controlsRef }: { systemId: string; controlsRef: React.RefObject<any> }) {
+  const { camera } = useThree();
+  const animRef = useRef<{ fromPos: THREE.Vector3; fromTarget: THREE.Vector3; start: number } | null>(null);
+
+  useEffect(() => {
+    const controls = controlsRef.current;
+    animRef.current = {
+      fromPos: camera.position.clone(),
+      fromTarget: controls ? controls.target.clone() : DEFAULT_CAMERA_TARGET.clone(),
+      start: performance.now(),
+    };
+    if (controls) controls.autoRotate = false;
+    // Si attiva solo al vero cambio di sistema (systemId), non ad ogni
+    // rigenerazione di contenuto (che cambierebbe rawNodesJSON ma non il sistema)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [systemId]);
+
+  useFrame(() => {
+    const anim = animRef.current;
+    if (!anim) return;
+
+    const t = Math.min((performance.now() - anim.start) / CAMERA_TRANSITION_MS, 1);
+    const eased = easeInOutQuad(t);
+
+    camera.position.lerpVectors(anim.fromPos, DEFAULT_CAMERA_POS, eased);
+
+    const controls = controlsRef.current;
+    if (controls) {
+      controls.target.lerpVectors(anim.fromTarget, DEFAULT_CAMERA_TARGET, eased);
+      controls.update();
+    }
+
+    if (t >= 1) {
+      animRef.current = null;
+      if (controls) controls.autoRotate = true;
+    }
+  });
+
+  return null;
+}
+
+function Scene({ rawNodesJSON, onSelectId, systemTheme, systemId, warpState, selectedId }: { rawNodesJSON: string, onSelectId: (id: string) => void, systemTheme: string, systemId: string, warpState: string, selectedId?: string | null }) {
+  const controlsRef = useRef<any>(null);
   const nodes = useMemo(() => {
     try {
       const parsed: NodeData[] = JSON.parse(rawNodesJSON);
@@ -340,7 +382,7 @@ function Scene({ rawNodesJSON, onSelectId, systemTheme, universeTheme, warpState
       <directionalLight position={[10, 20, 10]} intensity={0.5} />
 
       {/* 🚀 LAYER SFONDO 1: Texture fotografica reale filtrata */}
-      <DynamicBackground universeTheme={universeTheme} />
+      <DynamicBackground />
 
       {/* 🚀 LAYER SFONDO 2: Nuvola cosmica a particelle matematiche */}
       <ProceduralGalaxy themeColor={systemTheme} />
@@ -411,22 +453,30 @@ function Scene({ rawNodesJSON, onSelectId, systemTheme, universeTheme, warpState
       </group>
 
       {/* Controlli fluidi con scivolamento e frizione temporizzata */}
-      <OrbitControls 
-        enablePan={false} 
-        enableZoom={true} 
-        minDistance={8} 
-        maxDistance={50} 
-        autoRotate={true} 
-        autoRotateSpeed={0.15} 
-        enableDamping={true}   
-        dampingFactor={0.05}   
+      <OrbitControls
+        ref={controlsRef}
+        enablePan={false}
+        enableZoom={true}
+        minDistance={8}
+        maxDistance={50}
+        // 🛡️ Evita di guardare mai i poli della sfera di sfondo (dove una foto
+        // non panoramica si stira/pinza in modo evidente)
+        minPolarAngle={Math.PI / 6}
+        maxPolarAngle={Math.PI - Math.PI / 6}
+        autoRotate={true}
+        autoRotateSpeed={0.15}
+        enableDamping={true}
+        dampingFactor={0.05}
       />
+
+      {/* Rientro fluido della camera sul framing di default ad ogni cambio sistema */}
+      <CameraRig systemId={systemId} controlsRef={controlsRef} />
     </>
   );
 }
 
 // ─── COMPONENTE PRINCIPALE (EXPORT) ──────────────────────────────────
-export default function SpaceCanvas({ rawNodesJSON, systemTheme, universeTheme = "default", isWarping, warpState, warpColor, selectedId = null, onSelectId }: SpaceCanvasProps) {
+export default function SpaceCanvas({ rawNodesJSON, systemTheme, systemId = "default-system", isWarping, warpState, warpColor, selectedId = null, onSelectId }: SpaceCanvasProps) {
   
   let overlayStyle = {};
   let overlayClasses = "duration-1000";
@@ -462,7 +512,7 @@ export default function SpaceCanvas({ rawNodesJSON, systemTheme, universeTheme =
             rawNodesJSON={rawNodesJSON}
             onSelectId={onSelectId}
             systemTheme={systemTheme}
-            universeTheme={universeTheme}
+            systemId={systemId}
             warpState={warpState}
             selectedId={selectedId}
           />

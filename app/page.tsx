@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { redirect } from "next/navigation";
 import { logoutAction } from "./login/actions";
+import { getProfiloAction } from "./universo/actions";
 import Link from "next/link";
 import DeleteUniverseButton from "@/components/DeleteUniverseButton"; // 🚀 Importiamo il nostro componente esplosivo
 
@@ -29,6 +30,8 @@ export default async function Home() {
     .eq('user_id', user.id)
     .order('created_at', { ascending: false });
 
+  const profilo = await getProfiloAction();
+
   return (
     <main className="min-h-screen bg-[#030014] bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(120,119,198,0.3),rgba(255,255,255,0))] text-white p-8 overflow-hidden relative">
       
@@ -46,10 +49,20 @@ export default async function Home() {
         </div>
         
         <div className="flex items-center gap-6">
-          <div className="hidden md:flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse"></div>
-            <span className="text-gray-300 text-sm font-medium">{user.email}</span>
-          </div>
+          <Link
+            href="/profilo"
+            className="hidden md:flex items-center gap-3 group hover:bg-white/5 rounded-full pr-3 pl-1 py-1 -my-1 transition-colors"
+          >
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse"></div>
+              <span className="text-gray-300 text-sm font-medium group-hover:text-white transition-colors">{user.email}</span>
+            </div>
+            {profilo && (
+              <span className="flex items-center gap-1.5 bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full">
+                Lv. {profilo.livello} · {profilo.xpTotali} XP
+              </span>
+            )}
+          </Link>
           <form action={logoutAction}>
             <button 
               type="submit"

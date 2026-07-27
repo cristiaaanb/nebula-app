@@ -93,6 +93,21 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
 
   const isWarping = warpState !== "none";
 
+  // 🛡️ Il Big Bang (BigBangButton) può popolare mappa_json DOPO il primo mount,
+  // quando activeSystem/activeConstellation erano stati inizializzati a null
+  // (mappa ancora vuota). useState ignora il nuovo valore di default sui render
+  // successivi, quindi senza questo effetto lo schermo resterebbe nero finché
+  // non si ricarica la pagina a mano.
+  useEffect(() => {
+    if (!activeSystem && !isMapEmpty && defaultSys) {
+      setActiveConstellation(defaultCost);
+      setActiveSystem(defaultSys);
+      setExpandedCost(defaultCost?.id || null);
+      setWarpColor(defaultSys.theme || "#ffffff");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMapEmpty, defaultSys, defaultCost, activeSystem]);
+
   const rawNodesJSON = useMemo(() => {
     if (!activeSystem || !activeSystem.graph || !activeSystem.graph.nodes) return "[]";
     return JSON.stringify(
@@ -147,7 +162,7 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
           <p className="text-gray-400 mb-8 text-sm leading-relaxed">
             I materiali di <span className="text-white font-semibold">{initialUniverseData.nome || initialUniverseData.name}</span> sono nei nostri archivi, ma lo spazio 3D non è ancora stato calcolato.
           </p>
-          <BigBangButton universoId={initialUniverseData.id} tema={initialUniverseData.tema || "default"} />
+          <BigBangButton universoId={initialUniverseData.id} />
           <button onClick={() => router.push('/')} className="mt-8 text-xs text-white/30 hover:text-white/80 transition-colors uppercase tracking-widest">
             ← Torna alla Dashboard
           </button>
@@ -219,7 +234,7 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
             <SpaceCanvas
               rawNodesJSON={rawNodesJSON}
               systemTheme={activeSystem.theme}
-              universeTheme={initialUniverseData.tema || "default"}
+              systemId={activeSystem.id}
               isWarping={isWarping}
               warpState={warpState}
               warpColor={warpColor}

@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { NodeData } from "@/app/types";
 import { useParams } from "next/navigation";
-import { generateContentAction, salvaProgressoStudio } from "@/app/universo/actions";
+import { generateContentAction, salvaProgressoStudio, getUltimoTentativoAction } from "@/app/universo/actions";
 
 interface LearningHubProps {
   topic: NodeData;
@@ -15,10 +15,17 @@ interface LearningHubProps {
 
 type ViewState = "generate" | "summary" | "quiz" | "flashcards";
 
+interface UltimoTentativo {
+  tipoAttivita: string;
+  punteggio: string | null;
+  dataTentativo: string;
+  mistakes: string[];
+}
+
 export default function LearningHub({ topic, systemName, universoId: propUniversoId = "", onClose, onNodeUpdate }: LearningHubProps) {
-  
+
   const params = useParams();
-  const universoId = (params?.id as string) || propUniversoId; 
+  const universoId = (params?.id as string) || propUniversoId;
 
   // FIX TAB INTELLIGENTE: Apre il tab giusto se la teoria non è stata generata
   const [activeView, setActiveView] = useState<ViewState>(() => {
@@ -28,7 +35,54 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
     if (topic.content.flashcards && topic.content.flashcards.length > 0) return "flashcards";
     return "generate";
   });
-  
+
+  // 🛡️ Riepilogo prima di riaprire un pianeta già esplorato: mai rigenerare
+  // automaticamente, la generazione parte solo dal click esplicito su "Nuovo quiz"
+  const [checkingTentativo, setCheckingTentativo] = useState(!!topic.isGenerated);
+  const [showRiepilogo, setShowRiepilogo] = useState(false);
+  const [ultimoTentativo, setUltimoTentativo] = useState<UltimoTentativo | null>(null);
+  // Quiz abbandonato a metà (nessun tentativo completato, ma quizProgress presente)
+  const [showResumePrompt, setShowResumePrompt] = useState(false);
+  // "Ripassa" apre il quiz in sola lettura (nessuna interazione, nessun nuovo salvataggio)
+  const [isReviewMode, setIsReviewMode] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!topic.isGenerated) {
+      setCheckingTentativo(false);
+      setShowRiepilogo(false);
+      setShowResumePrompt(false);
+      return;
+    }
+    setCheckingTentativo(true);
+    getUltimoTentativoAction(universoId, topic.id).then((res) => {
+      if (cancelled) return;
+      if (topic.quizProgress) {
+        // 🛡️ Priorità assoluta: un tentativo abbandonato a metà è sempre più
+        // recente di qualunque record completato in cronologia_studio (che
+        // potrebbe risalire a un tentativo precedente). Senza questa priorità,
+        // riaprire il pianeta mostrava sempre il vecchio riepilogo storico e
+        // ignorava silenziosamente il quiz lasciato a metà.
+        setShowRiepilogo(false);
+        setShowResumePrompt(true);
+      } else if (res.found) {
+        setUltimoTentativo({
+          tipoAttivita: res.tipoAttivita,
+          punteggio: res.punteggio,
+          dataTentativo: res.dataTentativo,
+          mistakes: res.mistakes,
+        });
+        setShowRiepilogo(true);
+        setShowResumePrompt(false);
+      } else {
+        setShowRiepilogo(false);
+        setShowResumePrompt(false);
+      }
+      setCheckingTentativo(false);
+    });
+    return () => { cancelled = true; };
+  }, [topic.id, topic.isGenerated, universoId]);
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [targetContentType, setTargetContentType] = useState<"summary" | "quiz" | "flashcards" | null>(null);
   const [difficulty, setDifficulty] = useState<"facile" | "medio" | "difficile">("medio");
@@ -45,11 +99,13 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
   const [isFlipped, setIsFlipped] = useState(false);
   const [flashcardsFinished, setFlashcardsFinished] = useState(false);
 
-  const handleGenerate = async (overrideType?: ViewState) => {
+  const handleGenerate = async (overrideType?: ViewState, overrideMistakes?: string[], overrideFocusOnError?: boolean) => {
     setIsGenerating(true);
     const typeToGenerate = (overrideType || targetContentType || "summary") as ViewState;
-    
+
     try {
+      const effectiveFocusOnError = overrideFocusOnError ?? focusOnError;
+      const mistakesToSend = overrideMistakes ?? (effectiveFocusOnError ? quizMistakes : []);
       const result = await generateContentAction(
         universoId,
         topic.id,
@@ -58,8 +114,8 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
         typeToGenerate as "summary" | "quiz" | "flashcards",
         difficulty,
         contentLength,
-        focusOnError,
-        focusOnError ? quizMistakes : []
+        effectiveFocusOnError,
+        mistakesToSend
       );
 
       if (!result.success) throw new Error(result.error);
@@ -71,14 +127,17 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
       else if (typeToGenerate === "quiz") updatedContent.quiz = generatedData.quiz || [];
       else if (typeToGenerate === "flashcards") updatedContent.flashcards = generatedData.flashcards || [];
 
-      onNodeUpdate?.(topic.id, { isGenerated: true, content: updatedContent });
+      // 🛡️ Nuova generazione: azzera anche un eventuale progresso quiz a metà
+      // rimasto appeso (non ha più senso "riprendere" un quiz appena sostituito)
+      onNodeUpdate?.(topic.id, { isGenerated: true, content: updatedContent, quizProgress: undefined });
 
+      setIsReviewMode(false);
       setQuizFinished(false);
       setCurrentQuestionIndex(0);
-      setSelectedAnswer(null); 
+      setSelectedAnswer(null);
       setQuizMistakes([]);
-      setEarnedXp(null); 
-      
+      setEarnedXp(null);
+
       setFlashcardsFinished(false);
       setFlashcardIndex(0);
       setIsFlipped(false);
@@ -94,33 +153,87 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
     }
   };
 
+  const handleRipassa = () => {
+    setShowRiepilogo(false);
+    setIsReviewMode(true);
+    setActiveView("quiz");
+  };
+
+  const handleNuovoQuiz = () => {
+    // 🛡️ Non generare subito: porta alla stessa schermata "Quiz Completato"
+    // (config difficoltà/lunghezza/errori) che si vede a fine quiz, popolata
+    // con i dati del tentativo storico — la generazione parte solo quando
+    // l'utente clicca esplicitamente "Crea Nuovo Quiz" da lì
+    setShowRiepilogo(false);
+    setIsReviewMode(false);
+    setTargetContentType("quiz");
+    setQuizMistakes(ultimoTentativo?.mistakes || []);
+    setEarnedXp(null);
+    setCurrentQuestionIndex(0);
+    setSelectedAnswer(null);
+    setQuizFinished(true);
+    setActiveView("quiz");
+  };
+
+  const handleResumeQuiz = () => {
+    const progress = topic.quizProgress;
+    setShowResumePrompt(false);
+    setIsReviewMode(false);
+    setActiveView("quiz");
+    setCurrentQuestionIndex(progress?.currentQuestionIndex || 0);
+    setQuizMistakes(progress?.mistakes || []);
+    setQuizFinished(false);
+    setSelectedAnswer(null);
+  };
+
+  const handleRestartQuiz = () => {
+    onNodeUpdate?.(topic.id, { quizProgress: undefined });
+    setShowResumePrompt(false);
+    setIsReviewMode(false);
+    setActiveView("quiz");
+    setCurrentQuestionIndex(0);
+    setQuizMistakes([]);
+    setQuizFinished(false);
+    setSelectedAnswer(null);
+  };
+
   const handleAnswerSubmit = (index: number) => {
-    if (selectedAnswer !== null) return;
+    if (selectedAnswer !== null || isReviewMode) return;
     setSelectedAnswer(index);
 
     const isWrong = index !== topic.content?.quiz[currentQuestionIndex].correct;
+    const updatedMistakes = isWrong
+      ? [...quizMistakes, topic.content!.quiz[currentQuestionIndex].q]
+      : quizMistakes;
     if (isWrong) {
-      setQuizMistakes(prev => [...prev, topic.content!.quiz[currentQuestionIndex].q]);
+      setQuizMistakes(updatedMistakes);
     }
 
     setTimeout(async () => {
       setSelectedAnswer(null);
       if (currentQuestionIndex < (topic.content?.quiz.length || 0) - 1) {
-        setCurrentQuestionIndex(prev => prev + 1);
+        const nextIndex = currentQuestionIndex + 1;
+        setCurrentQuestionIndex(nextIndex);
+        // 🛡️ Salva il progresso parziale: se l'utente abbandona ora (chiude il
+        // pannello, torna indietro), alla riapertura potrà scegliere se
+        // riprendere da qui o ricominciare, invece di perdere tutto in silenzio
+        onNodeUpdate?.(topic.id, { quizProgress: { currentQuestionIndex: nextIndex, mistakes: updatedMistakes } });
       } else {
         setQuizFinished(true);
         try {
-          const finalMistakes = isWrong ? [...quizMistakes, topic.content!.quiz[currentQuestionIndex].q] : quizMistakes;
           const result = await salvaProgressoStudio(
-            universoId, 
-            topic.id, 
-            "quiz", 
-            topic.content?.quiz.length || 0, 
-            finalMistakes
+            universoId,
+            topic.id,
+            "quiz",
+            topic.content?.quiz.length || 0,
+            updatedMistakes
           );
           if (result.success) {
             setEarnedXp(result.xpGuadagnati || 0);
           }
+          // Tentativo concluso: niente più "riprendi da qui", da ora in poi
+          // alla riapertura si vede sempre il riepilogo storico
+          onNodeUpdate?.(topic.id, { quizProgress: undefined });
         } catch(e) { console.error("Errore salvataggio progresso"); }
       }
     }, 2000);
@@ -139,6 +252,51 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
         <button onClick={onClose} className="w-8 h-8 rounded-full hover:bg-white/10 text-white/50 transition-colors">✕</button>
       </div>
 
+      {checkingTentativo ? (
+        <div className="flex-1 flex items-center justify-center">
+          <span className="text-white/30 text-xs uppercase tracking-[0.2em] animate-pulse">Verifica progressi...</span>
+        </div>
+      ) : showRiepilogo && ultimoTentativo ? (
+        <div className="flex-1 flex flex-col items-center justify-center text-center gap-6 px-8 animate-fade-in">
+          <div className="w-16 h-16 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-2xl">📖</div>
+          <div>
+            <h3 className="text-lg font-medium text-white mb-2">Hai già esplorato questo pianeta</h3>
+            <p className="text-white/50 text-sm leading-relaxed">
+              {ultimoTentativo.tipoAttivita === "quiz" ? "Quiz" : ultimoTentativo.tipoAttivita}
+              {ultimoTentativo.punteggio ? ` — ${ultimoTentativo.punteggio}` : ""}
+              <br />
+              {new Date(ultimoTentativo.dataTentativo).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" })}
+            </p>
+          </div>
+          <div className="flex gap-3 w-full max-w-xs">
+            <button onClick={handleRipassa} className="flex-1 py-3 rounded-xl border border-white/10 text-white/80 text-sm hover:bg-white/5 transition-all">
+              Ripassa
+            </button>
+            <button onClick={handleNuovoQuiz} className="flex-1 py-3 rounded-xl text-black text-sm font-medium hover:scale-[1.02] transition-all" style={{ backgroundColor: topic.color }}>
+              Nuovo quiz
+            </button>
+          </div>
+        </div>
+      ) : showResumePrompt ? (
+        <div className="flex-1 flex flex-col items-center justify-center text-center gap-6 px-8 animate-fade-in">
+          <div className="w-16 h-16 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-2xl">⏸️</div>
+          <div>
+            <h3 className="text-lg font-medium text-white mb-2">Quiz interrotto a metà</h3>
+            <p className="text-white/50 text-sm leading-relaxed">
+              Eri arrivato alla domanda {(topic.quizProgress?.currentQuestionIndex || 0) + 1} di {topic.content?.quiz.length || 0}.
+            </p>
+          </div>
+          <div className="flex gap-3 w-full max-w-xs">
+            <button onClick={handleRestartQuiz} className="flex-1 py-3 rounded-xl border border-white/10 text-white/80 text-sm hover:bg-white/5 transition-all">
+              Inizia da capo
+            </button>
+            <button onClick={handleResumeQuiz} className="flex-1 py-3 rounded-xl text-black text-sm font-medium hover:scale-[1.02] transition-all" style={{ backgroundColor: topic.color }}>
+              Riprendi
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
       {topic.isGenerated && (
         <div className="flex px-6 pt-4 border-b border-white/[0.05] gap-4 shrink-0 items-center justify-between">
           <div className="flex gap-6">
@@ -150,10 +308,11 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
             return (
               <button 
                 key={v} 
-                onClick={() => { 
+                onClick={() => {
                   if (hasContent) {
-                      setActiveView(v); 
+                      setActiveView(v);
                       setTargetContentType(v as any);
+                      setIsReviewMode(false);
                       if (v === "quiz") { setCurrentQuestionIndex(0); setQuizFinished(false); setSelectedAnswer(null); setEarnedXp(null); }
                       if (v === "flashcards") { setFlashcardIndex(0); setFlashcardsFinished(false); setIsFlipped(false); }
                     } else {
@@ -247,7 +406,38 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
           </div>
         )}
 
-        {activeView === "quiz" && topic.content && (
+        {activeView === "quiz" && topic.content && isReviewMode && (
+          <div className="flex flex-col gap-4 h-full overflow-y-auto animate-fade-in">
+            <p className="text-white/40 text-xs uppercase tracking-widest mb-1">Ripasso · sola lettura</p>
+            {topic.content.quiz.map((q, i) => {
+              const sbagliataInPassato = ultimoTentativo?.mistakes.includes(q.q) ?? false;
+              return (
+                <div key={i} className="p-4 rounded-xl border border-white/10 bg-white/[0.02]">
+                  <div className="flex items-start justify-between gap-3 mb-3">
+                    <h4 className="text-sm font-medium text-white leading-snug">{i + 1}. {q.q}</h4>
+                    {sbagliataInPassato && (
+                      <span className="shrink-0 text-[9px] uppercase tracking-wider text-red-400 bg-red-500/10 border border-red-500/20 px-2 py-1 rounded-full">
+                        Sbagliata in passato
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    {q.options.map((opt, oi) => (
+                      <div
+                        key={oi}
+                        className={`text-xs p-2.5 rounded-lg border ${oi === q.correct ? "bg-green-500/10 border-green-500/30 text-green-400" : "bg-white/[0.01] border-white/5 text-white/40"}`}
+                      >
+                        {opt}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {activeView === "quiz" && topic.content && !isReviewMode && (
           <div className="flex flex-col h-full animate-fade-in">
              {!quizFinished ? (
               <>
@@ -393,6 +583,8 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

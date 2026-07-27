@@ -35,6 +35,10 @@ export interface NodeData {
   pos?: [number, number, number]; // Opzionale perché il backend non calcola il 3D
   content?: NodeContent;          // Opzionale perché viene generato "Lazy" (su richiesta)
   isGenerated?: boolean;           // FLAG FONDAMENTALE: ci dice se l'AI ha già creato i contenuti
+  quizProgress?: {                 // Tentativo di quiz abbandonato a metà (nessun record completato in cronologia_studio)
+    currentQuestionIndex: number;
+    mistakes: string[];
+  };
 }
 
 export interface SystemData {
