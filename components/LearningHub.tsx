@@ -120,7 +120,7 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
 
       if (!result.success) throw new Error(result.error);
 
-      const updatedContent = topic.content || { summary: [], quiz: [], flashcards: [] };
+      const updatedContent = { ...(topic.content || { summary: [], quiz: [], flashcards: [] }) };
       const generatedData = result.generated_content;
 
       if (typeToGenerate === "summary") updatedContent.summary = generatedData.summary || [];

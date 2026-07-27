@@ -17,6 +17,18 @@ async function getSupabase() {
   );
 }
 
+// 🛡️ Il fallback su 127.0.0.1 serve solo in sviluppo locale: se manca in
+// produzione (es. Vercel), ogni chiamata al backend Python fallirebbe perché
+// il servizio non esiste sull'infrastruttura serverless. Logghiamo forte
+// invece di lasciarlo passare in silenzio.
+function getPythonApiUrl(): string {
+  const url = process.env.PYTHON_BACKEND_URL;
+  if (!url && process.env.NODE_ENV === "production") {
+    console.error("⚠️ PYTHON_BACKEND_URL non configurato in produzione: le chiamate al backend IA falliranno.");
+  }
+  return url || "http://127.0.0.1:8000";
+}
+
 // 1. AZIONE: CREA UN NUOVO UNIVERSO (Materia)
 export async function creaUniversoAction(formData: FormData) {
   const supabase = await getSupabase();
@@ -238,7 +250,7 @@ export async function generateContentAction(
     if (uniCheckError || !universo) return { success: false, error: "Universo non trovato." };
     if (universo.user_id !== user.id) return { success: false, error: "Azione non permessa." };
 
-    const pythonApiUrl = process.env.PYTHON_BACKEND_URL || "http://127.0.0.1:8000";
+    const pythonApiUrl = getPythonApiUrl();
 
     const payload = {
       universo_id: universoId,
@@ -341,7 +353,7 @@ export async function inizializzaUniversoAction(universoId: string, themeColor: 
   if (authError || !user) return { error: "Non autorizzato. Fai il login." };
 
   try {
-    const pythonApiUrl = process.env.PYTHON_BACKEND_URL || "http://127.0.0.1:8000";
+    const pythonApiUrl = getPythonApiUrl();
     
     // 1. Chiamiamo il backend Python per fare i calcoli pesanti
     const response = await fetch(`${pythonApiUrl}/init-universe`, {

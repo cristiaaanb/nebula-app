@@ -61,19 +61,12 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
     return () => clearTimeout(timer);
   }, []);
 
-  // Controllo di Sicurezza Assoluto: Se mancano i dati dal server
-  if (!initialUniverseData) {
-    return (
-      <div className="w-screen h-screen bg-[#080808] flex items-center justify-center flex-col gap-4">
-        <p className="text-white/50 text-xs uppercase tracking-[0.2em]">Errore di connessione agli archivi.</p>
-        <button onClick={() => router.push('/')} className="text-white border border-white/20 px-4 py-2 rounded text-xs">Torna alla Dashboard</button>
-      </div>
-    );
-  }
-
-  let mappaGenerata = initialUniverseData.mappa_json;
+  // 🛡️ Derivazioni sicure anche quando initialUniverseData manca: tutti gli hook
+  // di questo componente devono restare incondizionati (Rules of Hooks), quindi
+  // il return anticipato per dati mancanti va DOPO tutte le dichiarazioni di hook
+  let mappaGenerata = initialUniverseData?.mappa_json;
   if (typeof mappaGenerata === 'string') {
-    try { mappaGenerata = JSON.parse(mappaGenerata); } 
+    try { mappaGenerata = JSON.parse(mappaGenerata); }
     catch (e) { mappaGenerata = []; }
   }
 
@@ -148,10 +141,20 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
     }, 1100);
   };
 
+  // Controllo di Sicurezza Assoluto: Se mancano i dati dal server (dopo tutti gli hook)
+  if (!initialUniverseData) {
+    return (
+      <div className="w-screen h-screen bg-[#080808] flex items-center justify-center flex-col gap-4">
+        <p className="text-white/50 text-xs uppercase tracking-[0.2em]">Errore di connessione agli archivi.</p>
+        <button onClick={() => router.push('/')} className="text-white border border-white/20 px-4 py-2 rounded text-xs">Torna alla Dashboard</button>
+      </div>
+    );
+  }
+
   if (isMapEmpty) {
     return (
       <div className="w-full h-screen flex flex-col items-center justify-center bg-[#080808] text-white relative overflow-hidden">
-        <div className="absolute inset-0 bg-[url('/textures/nebula_default.jpg')] opacity-20 bg-cover bg-center" />
+        <div className="absolute inset-0 bg-[url('/textures/nebula.jpg')] opacity-20 bg-cover bg-center" />
         <div className="absolute inset-0 bg-gradient-to-b from-transparent to-[#080808] opacity-90" />
         
         <div className="relative z-10 flex flex-col items-center max-w-lg text-center p-8 bg-white/[0.02] border border-white/10 rounded-3xl backdrop-blur-md shadow-2xl">

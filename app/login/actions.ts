@@ -67,6 +67,12 @@ export async function resetPasswordAction(formData: FormData) {
   const email = formData.get("email") as string;
   const supabase = await createClient();
 
+  // 🛡️ Il fallback su localhost serve solo in sviluppo: se manca in produzione,
+  // le email di reset password punterebbero a localhost per l'utente finale.
+  // Logghiamo forte invece di lasciarlo passare in silenzio.
+  if (!process.env.NEXT_PUBLIC_SITE_URL && process.env.NODE_ENV === "production") {
+    console.error("⚠️ NEXT_PUBLIC_SITE_URL non configurato in produzione: le email di reset password punteranno a localhost.");
+  }
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
 
   // 🚀 FIX: Ora puntiamo al Callback, e gli diciamo di mandarci a /aggiorna-password DOPO aver salvato i cookie
