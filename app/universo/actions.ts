@@ -41,6 +41,19 @@ function getPythonApiUrl(): string {
   return url || "http://127.0.0.1:8000";
 }
 
+// 🛡️ Segreto condiviso col backend Python: senza, il backend risponde 401.
+// Letto solo da process.env (mai NEXT_PUBLIC_), resta lato server.
+function getPythonApiHeaders(): Record<string, string> {
+  const secret = process.env.BACKEND_SHARED_SECRET;
+  if (!secret && process.env.NODE_ENV === "production") {
+    console.error("⚠️ BACKEND_SHARED_SECRET non configurato in produzione: le chiamate al backend IA verranno rifiutate (401).");
+  }
+  return {
+    "Content-Type": "application/json",
+    ...(secret ? { "X-Nebula-Secret": secret } : {}),
+  };
+}
+
 // 1. AZIONE: CREA UN NUOVO UNIVERSO (Materia)
 export async function creaUniversoAction(formData: FormData) {
   const supabase = await getSupabase();
@@ -310,7 +323,7 @@ export async function generateContentAction(
     // 1. Chiamata al backend Python (Cache + Gemini)
     const response = await fetch(`${pythonApiUrl}/generate-node`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getPythonApiHeaders(),
       body: JSON.stringify(payload)
     });
 
@@ -401,7 +414,7 @@ export async function inizializzaUniversoAction(universoId: string, themeColor: 
     // 1. Chiamiamo il backend Python per fare i calcoli pesanti
     const response = await fetch(`${pythonApiUrl}/init-universe`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getPythonApiHeaders(),
       body: JSON.stringify({
         universo_id: universoId,
         theme_color: themeColor
