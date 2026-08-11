@@ -1,25 +1,41 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { eliminaMaterialeAction } from "@/app/universo/actions";
+import { eliminaMaterialeAction, getMaterialeUrlAction } from "@/app/universo/actions";
 
 type Materiale = {
   id: string;
   universo_id: string;
   nome_file: string;
   tipo: string;
-  url: string;
+  url: string | null;
+  percorso_file: string | null;
 };
 
 export default function MaterialiGrid({ materiali, universoId }: { materiali: Materiale[], universoId: string }) {
   const [isDragging, setIsDragging] = useState(false);
   const [menuApertoId, setMenuApertoId] = useState<string | null>(null);
+  const [aprendoId, setAprendoId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const handleElimina = (id: string) => {
     startTransition(() => {
       eliminaMaterialeAction(id, universoId);
     });
+  };
+
+  const handleApri = async (id: string) => {
+    setAprendoId(id);
+    try {
+      const risultato = await getMaterialeUrlAction(id);
+      if (risultato.success && risultato.url) {
+        window.open(risultato.url, "_blank", "noopener,noreferrer");
+      } else {
+        console.error("Errore apertura materiale:", risultato.error);
+      }
+    } finally {
+      setAprendoId(null);
+    }
   };
 
   const handleDragStart = (e: React.DragEvent, id: string) => {
@@ -60,9 +76,14 @@ export default function MaterialiGrid({ materiali, universoId }: { materiali: Ma
             onDragEnd={handleDragEnd}
             className={`relative group bg-white/[0.03] border border-white/10 rounded-2xl transition-all ${isPending ? 'opacity-50 pointer-events-none' : 'hover:bg-white/[0.08] hover:border-indigo-500/50 cursor-grab active:cursor-grabbing'}`}
           >
-            <a href={mat.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-4 p-4 h-full">
+            <button
+              type="button"
+              onClick={() => handleApri(mat.id)}
+              disabled={aprendoId === mat.id}
+              className="flex items-center gap-4 p-4 h-full w-full text-left disabled:opacity-50"
+            >
               <div className="text-3xl transition-transform duration-300">
-                {mat.tipo === 'link' ? '🔗' : '📄'}
+                {aprendoId === mat.id ? '⏳' : mat.tipo === 'link' ? '🔗' : '📄'}
               </div>
               <div className="overflow-hidden pr-10">
                 <p className="text-sm font-bold text-white truncate">{mat.nome_file}</p>
@@ -70,7 +91,7 @@ export default function MaterialiGrid({ materiali, universoId }: { materiali: Ma
                   {mat.tipo === 'link' ? 'Risorsa Web' : 'Documento PDF'}
                 </p>
               </div>
-            </a>
+            </button>
 
             {/* Menu a 3 puntini */}
             <div className="absolute top-3 right-3 z-20">

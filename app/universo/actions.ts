@@ -1,6 +1,7 @@
 "use server";
 
 import { createServerClient } from "@supabase/ssr";
+import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -14,6 +15,17 @@ async function getSupabase() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     { cookies: { getAll() { return cookieStore.getAll(); } } }
+  );
+}
+
+// 🛡️ Client con la service key: bypassa le RLS. Usato SOLO dopo aver
+// verificato manualmente l'ownership nel codice (mai esposto al client,
+// mai importato con prefisso NEXT_PUBLIC_).
+function getSupabaseAdmin() {
+  return createAdminClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    { auth: { autoRefreshToken: false, persistSession: false } }
   );
 }
 
@@ -83,25 +95,56 @@ export async function caricaMaterialeAction(formData: FormData) {
 
   if (uploadError) throw new Error("Errore durante il caricamento spaziale");
 
-  // Prendi il link pubblico del file
-  const { data: { publicUrl } } = supabase.storage
-    .from("materiali")
-    .getPublicUrl(filePath);
-
-  // Registra la ricevuta nel database (ORA SALVIAMO ANCHE IL PERCORSO!)
+  // 🛡️ Il bucket è privato: niente più public URL salvato in chiaro nel DB.
+  // Il file si scarica solo generando un signed URL al momento (vedi
+  // getMaterialeUrlAction), a partire da percorso_file.
   const { error: dbError } = await supabase.from("materiali").insert([{
     universo_id,
     user_id: user.id,
     nome_file: file.name,
     tipo: file.type || 'Sconosciuto',
-    url: publicUrl,
-    percorso_file: filePath // <--- IL FIX È QUI
+    url: "",
+    percorso_file: filePath
   }]);
 
   if (dbError) throw new Error("Errore durante il salvataggio nel database");
 
   revalidatePath(`/universo/${universo_id}`);
   return { success: true };
+}
+
+// 2b. AZIONE: OTTIENI UN LINK TEMPORANEO PER APRIRE/SCARICARE UN MATERIALE
+// Il bucket "materiali" è privato: niente più URL permanenti nel DB.
+// Per i link esterni (tipo 'link') restituiamo l'url salvato così com'è.
+// Per i file restituiamo un signed URL generato al momento, a scadenza breve.
+export async function getMaterialeUrlAction(materialeId: string) {
+  const supabase = await getSupabase();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Non autorizzato." };
+
+  const { data: materiale, error: matError } = await supabase
+    .from("materiali")
+    .select("user_id, tipo, url, percorso_file")
+    .eq("id", materialeId)
+    .single();
+
+  if (matError || !materiale) return { error: "Materiale non trovato." };
+  if (materiale.user_id !== user.id) return { error: "Azione non permessa." };
+
+  if (materiale.tipo === "link") {
+    return { success: true, url: materiale.url };
+  }
+
+  if (!materiale.percorso_file) return { error: "File non disponibile." };
+
+  const admin = getSupabaseAdmin();
+  const { data: signed, error: signError } = await admin.storage
+    .from("materiali")
+    .createSignedUrl(materiale.percorso_file, 60); // 60 secondi, giusto il tempo di aprirlo
+
+  if (signError || !signed) return { error: "Impossibile generare il link al file." };
+
+  return { success: true, url: signed.signedUrl };
 }
 
 
