@@ -28,7 +28,7 @@ export default async function EsploraPage({ params }: PageProps) {
 
   // 🛡️ Filtriamo direttamente per user_id: se l'universo non esiste O non è
   // dell'utente loggato, la query non restituisce righe -> notFound()
-  const { data: universo } = await supabase
+  const { data: universo, error: universoError } = await supabase
     .from('universi')
     .select('*')
     .eq('id', id)
@@ -36,6 +36,7 @@ export default async function EsploraPage({ params }: PageProps) {
     .single();
 
   if (!universo) {
+    console.error(`[esplora] Universo non trovato. id=${id} user_id=${user.id}`, universoError);
     notFound();
   }
 
