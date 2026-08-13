@@ -165,7 +165,11 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
           <p className="text-gray-400 mb-8 text-sm leading-relaxed">
             I materiali di <span className="text-white font-semibold">{initialUniverseData.nome || initialUniverseData.name}</span> sono nei nostri archivi, ma lo spazio 3D non è ancora stato calcolato.
           </p>
-          <BigBangButton universoId={initialUniverseData.id} />
+          <BigBangButton
+            universoId={initialUniverseData.id}
+            initialStato={initialUniverseData.stato_generazione}
+            initialErrore={initialUniverseData.errore_generazione}
+          />
           <button onClick={() => router.push('/')} className="mt-8 text-xs text-white/30 hover:text-white/80 transition-colors uppercase tracking-widest">
             ← Torna alla Dashboard
           </button>

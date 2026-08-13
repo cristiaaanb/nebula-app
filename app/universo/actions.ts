@@ -400,9 +400,13 @@ export async function generateContentAction(
   }
 }
 
-// 6. AZIONE: IL BIG BANG (Generazione Mappa Iniziale)
+// 6. AZIONE: IL BIG BANG (Avvio Generazione Mappa Iniziale — Fire-and-Forget)
+// 🚀 Non aspetta più il risultato: il backend Python risponde subito con un
+// ack e genera in background, scrivendo LUI STESSO mappa_json/stato_generazione
+// su Supabase (vedi main.py). Se scrivessimo mappa_json anche da qui, le due
+// scritture si sovrascriverebbero a vicenda in modo incoerente.
 export async function inizializzaUniversoAction(universoId: string, themeColor: string = "#6366f1") {
-  const supabase = await getSupabase(); // Usa la tua funzione helper
+  const supabase = await getSupabase();
 
   // 🛡️ Sicurezza: Chi sta premendo il bottone?
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -410,8 +414,7 @@ export async function inizializzaUniversoAction(universoId: string, themeColor: 
 
   try {
     const pythonApiUrl = getPythonApiUrl();
-    
-    // 1. Chiamiamo il backend Python per fare i calcoli pesanti
+
     const response = await fetch(`${pythonApiUrl}/init-universe`, {
       method: 'POST',
       headers: getPythonApiHeaders(),
@@ -421,35 +424,46 @@ export async function inizializzaUniversoAction(universoId: string, themeColor: 
       })
     });
 
+    // 🛡️ 409 = il backend ha già un job attivo per questo universo (es. l'utente
+    // ha ricaricato la pagina e ricliccato). NON è un errore da mostrare: per il
+    // frontend è identico a "generazione avviata", si passa al polling.
+    if (response.status === 409) {
+      return { success: true, started: true, alreadyRunning: true };
+    }
+
     if (!response.ok) {
       const errorText = await response.text();
       return { error: `Errore dai Motori IA: ${errorText}` };
     }
 
-    const data = await response.json();
-    const constellations = data.constellations;
-
-    // 2. Salviamo l'intera mappa stellare su Supabase!
-    const { error: dbError } = await supabase
-      .from('universi')
-      .update({ mappa_json: constellations })
-      .eq('id', universoId)
-      .eq('user_id', user.id); // Check di sicurezza extra
-
-    if (dbError) return { error: "Errore durante il salvataggio della mappa in archivio." };
-
-    // 3. Ricarichiamo la pagina per mostrare i pianeti
-    // 🛡️ Il Big Bang parte da /esplora (dove sta BigBangButton), non dalla
-    // pagina di dettaglio: revalidare solo /universo/[id] lasciava la pagina
-    // /esplora con i dati vecchi (schermo nero) finché non si ricaricava a mano
-    revalidatePath(`/universo/${universoId}`);
-    revalidatePath(`/universo/${universoId}/esplora`);
-    return { success: true };
+    return { success: true, started: true };
 
   } catch (error: any) {
     console.error("Errore critico Big Bang:", error);
     return { error: "Il server IA non risponde. Assicurati che Python sia acceso." };
   }
+}
+
+// 6b. AZIONE: STATO DELLA GENERAZIONE (per il polling di BigBangButton)
+export async function getStatoUniversoAction(universoId: string) {
+  const supabase = await getSupabase();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Non autorizzato." };
+
+  const { data: universo, error } = await supabase
+    .from('universi')
+    .select('stato_generazione, errore_generazione')
+    .eq('id', universoId)
+    .eq('user_id', user.id)
+    .single();
+
+  if (error || !universo) return { error: "Universo non trovato." };
+
+  return {
+    success: true,
+    stato: universo.stato_generazione as string,
+    errore: universo.errore_generazione as string | null,
+  };
 }
 
 export async function salvaProgressoStudio(
