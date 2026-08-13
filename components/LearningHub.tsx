@@ -147,7 +147,7 @@ export default function LearningHub({ topic, systemName, universoId: propUnivers
 
     } catch (err) {
       console.error("Generazione fallita:", err);
-      alert("Si è verificato un errore durante la connessione con l'IA. Riprova.");
+      alert(err instanceof Error ? err.message : "Si è verificato un errore durante la connessione con l'IA. Riprova.");
     } finally {
       setIsGenerating(false);
     }

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import LearningHub from "@/components/LearningHub";
 import BigBangButton from "@/components/BigBangButton";
+import UtilizzoIndicator from "@/components/UtilizzoIndicator";
 import { ConstellationData, SystemData, NodeData, WarpState } from "@/app/types";
 
 // 🛡️ LO SCUDO ANTI-CRASH: Se il 3D muore, l'app sopravvive
@@ -170,6 +171,9 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
             initialStato={initialUniverseData.stato_generazione}
             initialErrore={initialUniverseData.errore_generazione}
           />
+          <div className="mt-4">
+            <UtilizzoIndicator />
+          </div>
           <button onClick={() => router.push('/')} className="mt-8 text-xs text-white/30 hover:text-white/80 transition-colors uppercase tracking-widest">
             ← Torna alla Dashboard
           </button>
@@ -193,7 +197,8 @@ export default function EsploraClient({ initialUniverseData }: EsploraClientProp
 
           <div className="mb-6 pb-6 border-b border-white/[0.05]">
             <span className="text-[9px] uppercase tracking-[0.3em] text-white/20 block mb-1.5">Universo</span>
-            <h2 className="text-sm font-medium text-white/80 leading-snug">{currentExam.nome || currentExam.name}</h2>
+            <h2 className="text-sm font-medium text-white/80 leading-snug mb-2">{currentExam.nome || currentExam.name}</h2>
+            <UtilizzoIndicator />
           </div>
 
           <nav className="flex-1 overflow-y-auto space-y-1 pr-1" style={{ scrollbarWidth: "none" }}>

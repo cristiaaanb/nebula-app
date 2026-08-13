@@ -54,6 +54,21 @@ function getPythonApiHeaders(): Record<string, string> {
   };
 }
 
+// 🛡️ FastAPI incapsula ogni HTTPException in JSON tipo {"detail": "messaggio"}.
+// Senza questo, il testo grezzo della risposta (compreso {"detail":...}) finiva
+// mostrato all'utente così com'è — vanificando i messaggi comprensibili scritti
+// lato Python (limite raggiunto, PDF illeggibile, ecc.).
+async function estraiMessaggioErrore(response: Response): Promise<string> {
+  const testoGrezzo = await response.text();
+  try {
+    const parsed = JSON.parse(testoGrezzo);
+    if (parsed && typeof parsed.detail === "string") return parsed.detail;
+  } catch {
+    // Non era JSON: usiamo il testo grezzo così com'è
+  }
+  return testoGrezzo;
+}
+
 // 1. AZIONE: CREA UN NUOVO UNIVERSO (Materia)
 export async function creaUniversoAction(formData: FormData) {
   const supabase = await getSupabase();
@@ -328,8 +343,7 @@ export async function generateContentAction(
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Errore motore IA: ${errorText}`);
+      throw new Error(await estraiMessaggioErrore(response));
     }
 
     const data = await response.json();
@@ -432,8 +446,7 @@ export async function inizializzaUniversoAction(universoId: string, themeColor: 
     }
 
     if (!response.ok) {
-      const errorText = await response.text();
-      return { error: `Errore dai Motori IA: ${errorText}` };
+      return { error: await estraiMessaggioErrore(response) };
     }
 
     return { success: true, started: true };
@@ -463,6 +476,43 @@ export async function getStatoUniversoAction(universoId: string) {
     success: true,
     stato: universo.stato_generazione as string,
     errore: universo.errore_generazione as string | null,
+  };
+}
+
+// 🛡️ Duplica i numeri del piano "free" in LIMITI_PIANO (nebula-backend/main.py):
+// qui non c'è un endpoint dedicato a leggere i limiti, quindi vanno tenuti
+// allineati a mano finché non arriva il piano Pro e un vero endpoint di config.
+const LIMITE_INIT_UNIVERSE_FREE = 10;
+const LIMITE_GENERATE_NODE_FREE = 200;
+
+// 6c. AZIONE: UTILIZZO MENSILE (per l'indicatore "X/10 universi · Y/200 contenuti")
+export async function getUtilizzoAction() {
+  const supabase = await getSupabase();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Non autorizzato." };
+
+  const inizioMese = new Date();
+  inizioMese.setUTCDate(1);
+  inizioMese.setUTCHours(0, 0, 0, 0);
+
+  const { data, error } = await supabase
+    .from('utilizzo_gemini')
+    .select('tipo_operazione, esito')
+    .eq('user_id', user.id)
+    .gte('creato_il', inizioMese.toISOString());
+
+  if (error) return { error: "Impossibile leggere l'utilizzo." };
+
+  // 🛡️ Stesso filtro del gate-check lato Python: 'errore_nostro' non conta.
+  const conta = (tipo: string) =>
+    (data || []).filter(r => r.tipo_operazione === tipo && (r.esito === 'ok' || r.esito === 'errore_contenuto')).length;
+
+  return {
+    success: true,
+    universiUsati: conta('init_universe'),
+    limiteUniversi: LIMITE_INIT_UNIVERSE_FREE,
+    contenutiUsati: conta('generate_node'),
+    limiteContenuti: LIMITE_GENERATE_NODE_FREE,
   };
 }
 
