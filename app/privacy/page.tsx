@@ -6,8 +6,9 @@ export default function Privacy() {
           
           <p className="text-slate-400 mb-6">
             La tua privacy è fondamentale per noi. I documenti caricati su Nebula vengono elaborati esclusivamente 
-            per fornire il servizio richiesto (creazione di mappe, quiz e riassunti) e NON vengono utilizzati 
-            per addestrare modelli di Intelligenza Artificiale pubblici.
+            per fornire il servizio richiesto (creazione di mappe, quiz e riassunti) momentaneamente vengono utilizzati 
+            per addestrare modelli di Intelligenza Artificiale pubblici, essendo nebula ancora nella fase di beta testing.
+            In futuro questi dati verranno utilizzati solo per il nostro servizio e non saranno più condivisi con terze parti.
           </p>
   
           <div className="flex flex-col gap-4 mt-8">
