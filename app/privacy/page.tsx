@@ -5,7 +5,8 @@ export default function Privacy() {
           <h1 className="text-3xl font-bold mb-8 text-white">Privacy Policy e Cookie</h1>
           
           <p className="text-slate-400 mb-6">
-            La tua privacy è fondamentale per noi. I documenti caricati su Nebula vengono elaborati esclusivamente 
+          La tua privacy è fondamentale per noi. L'infrastruttura di Nebula si appoggia ai servizi cloud di Vercel,
+           Supabase e Railway per l'elaborazione e il salvataggio dei dati. I documenti caricati. I documenti caricati su Nebula vengono elaborati esclusivamente 
             per fornire il servizio richiesto (creazione di mappe, quiz e riassunti) momentaneamente vengono utilizzati 
             per addestrare modelli di Intelligenza Artificiale pubblici, essendo nebula ancora nella fase di beta testing.
             In futuro questi dati verranno utilizzati solo per il nostro servizio e non saranno più condivisi con terze parti.
